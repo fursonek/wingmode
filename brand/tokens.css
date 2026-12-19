@@ -1,0 +1,83 @@
+/* Wingmode — generated from tokens.json */
+:root, [data-theme="dark"] {
+  --surface-100: #07090d;
+  --surface-200: #0f131a;
+  --surface-300: #181e28;
+  --line: #222a37;
+  --line-strong: #5d6879;
+  --ink: #f2f5f9;
+  --ink-muted: #8b95a7;
+  --on-ink: #07090d;
+  --volt: #c8ff3d;
+  --signal: var(--volt);
+  --on-signal: #07090d;
+  --volt-text: var(--volt);
+  --ice: #a8d8ff;
+  --on-ice: #07090d;
+  --ice-text: var(--ice);
+  --focus: var(--ice);
+  --danger: #ff6b4a;
+  --on-danger: #07090d;
+  --shadow-float: 0 16px 48px rgba(0, 0, 0, 0.6);
+  --shadow-glow: 0 0 24px rgba(200, 255, 61, 0.35);
+}
+[data-theme="light"] {
+  --surface-100: #f4f6f8;
+  --surface-200: #ffffff;
+  --surface-300: #e7ebf0;
+  --line: #d6dce4;
+  --line-strong: #7a8595;
+  --ink: #07090d;
+  --ink-muted: #535d6c;
+  --on-ink: #f4f6f8;
+  --volt: #c8ff3d;
+  --signal: #07090d;
+  --on-signal: var(--volt);
+  --volt-text: #4a6a00;
+  --ice: #a8d8ff;
+  --on-ice: #07090d;
+  --ice-text: #1d5aa6;
+  --focus: #1d4ed8;
+  --danger: #c4320a;
+  --on-danger: #ffffff;
+  --shadow-float: 0 16px 40px rgba(7, 9, 13, 0.14);
+  --shadow-glow: 0 0 0 rgba(0, 0, 0, 0);
+}
+:root {
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --space-7: 40px;
+  --space-8: 64px;
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 18px;
+  --radius-pill: 999px;
+  --stroke-hairline: 1px;
+  --stroke-focus: 2px;
+  --stroke-bracket: 4px;
+  --bracket-arm: 28px;
+  --control-height: 40px;
+  --command-height: 56px;
+  --font-display: "Archivo Expanded", "Archivo", system-ui, sans-serif;
+  --font-sans: "Archivo", system-ui, sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, monospace;
+}
+.display-xl { font-family: var(--font-display); font-size: 88px; line-height: 80px; font-weight: 800; letter-spacing: -0.01em; }
+.display { font-family: var(--font-display); font-size: 56px; line-height: 54px; font-weight: 800; letter-spacing: -0.01em; }
+.display-sm { font-family: var(--font-display); font-size: 28px; line-height: 30px; font-weight: 800; }
+.eyebrow { font-family: var(--font-display); font-size: 14px; line-height: 18px; font-weight: 600; letter-spacing: 0.06em; }
+.title { font-family: var(--font-sans); font-size: 28px; line-height: 34px; font-weight: 600; letter-spacing: -0.01em; }
+.heading { font-family: var(--font-sans); font-size: 20px; line-height: 26px; font-weight: 600; }
+.body { font-family: var(--font-sans); font-size: 16px; line-height: 24px; font-weight: 400; }
+.body-sm { font-family: var(--font-sans); font-size: 14px; line-height: 20px; font-weight: 400; }
+.label { font-family: var(--font-sans); font-size: 14px; line-height: 20px; font-weight: 600; }
+.readout { font-family: var(--font-mono); font-size: 13px; line-height: 18px; font-weight: 500; }
+.hud { font-family: var(--font-mono); font-size: 12px; line-height: 16px; font-weight: 500; letter-spacing: 0.12em; }
+@font-face { font-family: "Archivo Expanded"; src: url("fonts/ArchivoExpanded-ExtraBold.woff2") format("woff2"); font-weight: 800; font-style: normal; font-display: swap; }
+@font-face { font-family: "Archivo Expanded"; src: url("fonts/ArchivoExpanded-SemiBold.woff2") format("woff2"); font-weight: 600; font-style: normal; font-display: swap; }
+@font-face { font-family: "Archivo"; src: url("fonts/Archivo-Variable.woff2") format("woff2"); font-weight: 100 900; font-style: normal; font-display: swap; }
+@font-face { font-family: "Geist Mono"; src: url("fonts/GeistMono-Variable.woff2") format("woff2"); font-weight: 100 900; font-style: normal; font-display: swap; }

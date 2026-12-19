@@ -1,0 +1,21 @@
+[package]
+name = "wingmode-voice"
+description = "Push-to-talk speech to text for Wingmode: microphone capture and NVIDIA Parakeet run locally through sherpa-onnx."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[dependencies]
+wingmode-core.workspace = true
+wingmode-config.workspace = true
+bzip2 = "0.6.1"
+cpal = "0.18.2"
+tar = "0.4.47"
+ureq = "3.1.4"
+sherpa-onnx = "2.0.4"
+tracing.workspace = true
+
+[lints]
+workspace = true

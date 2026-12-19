@@ -1,0 +1,46 @@
+<!-- @dsCard height=288 -->
+<!doctype html>
+<html><head><style>
+  html, body { margin: 0; }
+  .cover { position: relative; width: 960px; height: 288px; overflow: hidden; background: var(--surface-100); }
+  .cover svg { position: absolute; inset: 0; }
+  .slab { fill: var(--surface-300); }
+  .volt { fill: var(--volt); }
+  .ice { fill: var(--ice); }
+  .lead { fill: var(--ink); }
+  .wing { fill: var(--volt-text); }
+  .blk { rx: var(--radius-lg); }
+  .name { position: absolute; left: 48px; bottom: 48px; width: 440px; }
+  .name h1 { margin: 0; font-family: var(--font-display); font-weight: 800; font-size: 64px; line-height: .95; letter-spacing: -0.01em; color: var(--ink); }
+  .name p { margin: 16px 0 0; font-family: var(--font-sans); font-size: 14px; line-height: 20px; color: var(--ink-muted); }
+</style></head>
+<body>
+<div class="cover">
+  <svg viewBox="0 0 960 288" width="960" height="288" aria-hidden="true">
+    <!--
+      blocks: surface-300 slab 400x320 (bleeds top, right, bottom); volt 80x120 (2 x space-7 by 3 x space-7, bleeds bottom); ice 120x80 (bleeds top-right). Free corners radius-lg.
+      arrangement: one tall dark "screen" slab with two satellites, staggered: volt low-left against it, ice high-right on it.
+      pattern: literal motif. Eight darts in echelon flying up-left, pairs of ink lead and volt wingman (volt-text, so it holds on the Day slab), the logo's formation repeated: Wingmode is your wingman, and the darts are cursors in flight.
+      scales: dart 40px (space-7), echelon pitch 40px by 32px (space-7, space-6), margins space-7 and space-8.
+    -->
+    <rect class="slab blk" x="560" y="-24" width="424" height="336"/>
+    <rect class="volt blk" x="480" y="168" width="80" height="144"/>
+    <rect class="ice blk" x="840" y="-24" width="144" height="104"/>
+    <defs>
+      <path id="d" d="M0 0 L40 16 L24.8 24.8 L16 40 Z"/>
+    </defs>
+    <use href="#d" class="lead" x="600" y="40"/>
+    <use href="#d" class="wing" x="624" y="64"/>
+    <use href="#d" class="lead" x="664" y="104"/>
+    <use href="#d" class="wing" x="688" y="128"/>
+    <use href="#d" class="lead" x="728" y="168"/>
+    <use href="#d" class="wing" x="752" y="192"/>
+    <use href="#d" class="lead" x="792" y="232"/>
+    <use href="#d" class="wing" x="816" y="256"/>
+  </svg>
+  <div class="name">
+    <h1>Wingmode</h1>
+    <p>The open-source agent that flies your desktop.</p>
+  </div>
+</div>
+</body></html>

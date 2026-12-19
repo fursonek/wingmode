@@ -1,0 +1,515 @@
+use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::Serialize;
+use wingmode_core::{Action, Error, Result, Usage};
+
+const SCHEMA: &str = include_str!("schema.sql");
+
+fn now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as i64)
+}
+
+fn db(e: rusqlite::Error) -> Error {
+    Error::Other(format!("flight log: {e}"))
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct FlightRow {
+    pub id: i64,
+    pub started_ms: i64,
+    pub ended_ms: Option<i64>,
+    pub task: String,
+    pub model: String,
+    pub live: bool,
+    pub outcome: Option<String>,
+    pub steps: u32,
+    pub actions: u32,
+    pub input_tokens: u64,
+    pub cached_tokens: u64,
+    pub output_tokens: u64,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct WaypointRow {
+    pub n: u32,
+    pub text: String,
+    pub at_ms: i64,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct ActionRow {
+    pub step: u32,
+    pub waypoint: Option<u32>,
+    pub line: String,
+    pub tier: String,
+    pub class: String,
+    pub verdict: String,
+    pub why: String,
+    pub status: String,
+    pub at_ms: i64,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct FlightDetail {
+    pub flight: FlightRow,
+    pub waypoints: Vec<WaypointRow>,
+    pub actions: Vec<ActionRow>,
+}
+
+/// The flight log database.
+pub struct Store {
+    conn: Connection,
+}
+
+impl Store {
+    pub fn open(path: &Path) -> Result<Self> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| Error::Other(format!("flight log: {e}")))?;
+        }
+        let conn = Connection::open(path).map_err(db)?;
+        conn.pragma_update(None, "journal_mode", "WAL")
+            .map_err(db)?;
+        Self::init(conn)
+    }
+
+    /// The per-user flight log (see `wingmode_config::paths::flight_log`).
+    pub fn open_default() -> Result<Self> {
+        let path = wingmode_config::paths::flight_log()
+            .ok_or_else(|| Error::Other("no data folder for the flight log".into()))?;
+        Self::open(&path)
+    }
+
+    pub fn in_memory() -> Result<Self> {
+        Self::init(Connection::open_in_memory().map_err(db)?)
+    }
+
+    fn init(conn: Connection) -> Result<Self> {
+        conn.execute_batch(SCHEMA).map_err(db)?;
+        Ok(Self { conn })
+    }
+
+    pub fn begin_flight(&self, task: &str, model: &str, live: bool) -> Result<i64> {
+        self.conn
+            .execute(
+                "INSERT INTO flights (started_ms, task, model, live) VALUES (?1, ?2, ?3, ?4)",
+                params![now_ms(), task, model, live],
+            )
+            .map_err(db)?;
+        Ok(self.conn.last_insert_rowid())
+    }
+
+    pub fn waypoint(&self, flight: i64, n: u32, text: &str) -> Result<()> {
+        self.conn
+            .execute(
+                "INSERT INTO waypoints (flight_id, n, text, at_ms) VALUES (?1, ?2, ?3, ?4)",
+                params![flight, n, text, now_ms()],
+            )
+            .map_err(db)?;
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn insert_action(
+        &self,
+        flight: i64,
+        step: u32,
+        waypoint: Option<u32>,
+        line: &str,
+        tier: &str,
+        class: &str,
+        verdict: &str,
+        why: &str,
+        status: &str,
+    ) -> Result<i64> {
+        self.conn
+            .execute(
+                "INSERT INTO actions (flight_id, step, waypoint, line, tier, class, verdict, why, \
+                 status, at_ms) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                params![
+                    flight,
+                    step,
+                    waypoint,
+                    line,
+                    tier,
+                    class,
+                    verdict,
+                    why,
+                    status,
+                    now_ms()
+                ],
+            )
+            .map_err(db)?;
+        Ok(self.conn.last_insert_rowid())
+    }
+
+    fn set_status(&self, action: i64, status: &str, why: Option<&str>) -> Result<()> {
+        match why {
+            Some(w) => self.conn.execute(
+                "UPDATE actions SET status = ?2, why = ?3 WHERE id = ?1",
+                params![action, status, w],
+            ),
+            None => self.conn.execute(
+                "UPDATE actions SET status = ?2 WHERE id = ?1",
+                params![action, status],
+            ),
+        }
+        .map_err(db)?;
+        Ok(())
+    }
+
+    pub fn finish_flight(
+        &self,
+        flight: i64,
+        outcome: &str,
+        steps: u32,
+        actions: u32,
+        usage: Usage,
+        error: Option<&str>,
+    ) -> Result<()> {
+        self.conn
+            .execute(
+                "UPDATE flights SET ended_ms = ?2, outcome = ?3, steps = ?4, actions = ?5, \
+                 input_tokens = ?6, cached_tokens = ?7, output_tokens = ?8, error = ?9 \
+                 WHERE id = ?1",
+                params![
+                    flight,
+                    now_ms(),
+                    outcome,
+                    steps,
+                    actions,
+                    usage.input_tokens as i64,
+                    usage.cached_input_tokens as i64,
+                    usage.output_tokens as i64,
+                    error
+                ],
+            )
+            .map_err(db)?;
+        Ok(())
+    }
+
+    fn flight_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<FlightRow> {
+        Ok(FlightRow {
+            id: r.get(0)?,
+            started_ms: r.get(1)?,
+            ended_ms: r.get(2)?,
+            task: r.get(3)?,
+            model: r.get(4)?,
+            live: r.get(5)?,
+            outcome: r.get(6)?,
+            steps: r.get(7)?,
+            actions: r.get(8)?,
+            input_tokens: r.get::<_, i64>(9)? as u64,
+            cached_tokens: r.get::<_, i64>(10)? as u64,
+            output_tokens: r.get::<_, i64>(11)? as u64,
+            error: r.get(12)?,
+        })
+    }
+
+    const FLIGHT_COLS: &str = "id, started_ms, ended_ms, task, model, live, outcome, steps, \
+                               actions, input_tokens, cached_tokens, output_tokens, error";
+
+    /// The newest flights first.
+    pub fn flights(&self, limit: u32) -> Result<Vec<FlightRow>> {
+        let mut st = self
+            .conn
+            .prepare(&format!(
+                "SELECT {} FROM flights ORDER BY id DESC LIMIT ?1",
+                Self::FLIGHT_COLS
+            ))
+            .map_err(db)?;
+        st.query_map([limit], Self::flight_row)
+            .map_err(db)?
+            .collect::<rusqlite::Result<_>>()
+            .map_err(db)
+    }
+
+    pub fn last_id(&self) -> Result<Option<i64>> {
+        self.conn
+            .query_row("SELECT MAX(id) FROM flights", [], |r| r.get(0))
+            .map_err(db)
+    }
+
+    pub fn detail(&self, id: i64) -> Result<Option<FlightDetail>> {
+        let Some(flight) = self
+            .conn
+            .query_row(
+                &format!("SELECT {} FROM flights WHERE id = ?1", Self::FLIGHT_COLS),
+                [id],
+                Self::flight_row,
+            )
+            .optional()
+            .map_err(db)?
+        else {
+            return Ok(None);
+        };
+        let mut st = self
+            .conn
+            .prepare("SELECT n, text, at_ms FROM waypoints WHERE flight_id = ?1 ORDER BY n")
+            .map_err(db)?;
+        let waypoints = st
+            .query_map([id], |r| {
+                Ok(WaypointRow {
+                    n: r.get(0)?,
+                    text: r.get(1)?,
+                    at_ms: r.get(2)?,
+                })
+            })
+            .map_err(db)?
+            .collect::<rusqlite::Result<_>>()
+            .map_err(db)?;
+        let mut st = self
+            .conn
+            .prepare(
+                "SELECT step, waypoint, line, tier, class, verdict, why, status, at_ms \
+                 FROM actions WHERE flight_id = ?1 ORDER BY id",
+            )
+            .map_err(db)?;
+        let actions = st
+            .query_map([id], |r| {
+                Ok(ActionRow {
+                    step: r.get(0)?,
+                    waypoint: r.get(1)?,
+                    line: r.get(2)?,
+                    tier: r.get(3)?,
+                    class: r.get(4)?,
+                    verdict: r.get(5)?,
+                    why: r.get(6)?,
+                    status: r.get(7)?,
+                    at_ms: r.get(8)?,
+                })
+            })
+            .map_err(db)?
+            .collect::<rusqlite::Result<_>>()
+            .map_err(db)?;
+        Ok(Some(FlightDetail {
+            flight,
+            waypoints,
+            actions,
+        }))
+    }
+
+    /// Deletes every flight. Returns how many there were.
+    pub fn clear(&self) -> Result<usize> {
+        let n = self.conn.execute("DELETE FROM flights", []).map_err(db)?;
+        self.conn.execute_batch("VACUUM").map_err(db)?;
+        Ok(n)
+    }
+}
+
+/// How an action is written down. Text typed into a password field is never stored.
+fn logged_line(a: &Action, secret: bool) -> String {
+    match a {
+        Action::Type { target, text } if secret => {
+            let n = text.chars().count();
+            match target {
+                Some(t) => format!("type {t} (typed {n} characters)"),
+                None => format!("type (typed {n} characters)"),
+            }
+        }
+        _ => a.to_string(),
+    }
+}
+
+/// Writes one flight as it happens. Failures are logged and never stop the flight.
+pub struct Recorder {
+    store: Store,
+    flight: i64,
+    step: u32,
+    waypoint: Option<u32>,
+    /// The action written by the last decision, waiting to run.
+    pending: Option<(i64, String)>,
+}
+
+impl Recorder {
+    pub fn begin(store: Store, task: &str, model: &str, live: bool) -> Result<Self> {
+        let flight = store.begin_flight(task, model, live)?;
+        Ok(Self {
+            store,
+            flight,
+            step: 0,
+            waypoint: None,
+            pending: None,
+        })
+    }
+
+    pub fn flight_id(&self) -> i64 {
+        self.flight
+    }
+
+    fn warn<T>(r: Result<T>) -> Option<T> {
+        r.map_err(|e| tracing::warn!("{e}")).ok()
+    }
+
+    pub fn step(&mut self, n: u32) {
+        self.step = n;
+    }
+
+    pub fn waypoint(&mut self, n: u32, text: &str) {
+        self.waypoint = Some(n);
+        Self::warn(self.store.waypoint(self.flight, n, text));
+    }
+
+    /// An action still pending when the next one is decided (or the flight ends) ran.
+    fn settle(&mut self) {
+        if let Some((id, _)) = self.pending.take() {
+            Self::warn(self.store.set_status(id, "ran", None));
+        }
+    }
+
+    /// The gate's decision on `a`, written before the action runs.
+    pub fn decision(&mut self, a: &Action, tier: &str, class: &str, verdict: &str, why: &str) {
+        self.settle();
+        let line = logged_line(a, class == "secret");
+        let status = match verdict {
+            "go" | "approved" => "pending",
+            other => other,
+        };
+        let id = Self::warn(self.store.insert_action(
+            self.flight,
+            self.step,
+            self.waypoint,
+            &line,
+            tier,
+            class,
+            verdict,
+            why,
+            status,
+        ));
+        self.pending = id
+            .filter(|_| status == "pending")
+            .map(|id| (id, a.to_string()));
+    }
+
+    fn take_pending(&mut self, a: &Action) -> Option<i64> {
+        match self.pending.take() {
+            Some((id, line)) if line == a.to_string() => Some(id),
+            other => {
+                self.pending = other;
+                None
+            }
+        }
+    }
+
+    pub fn ran(&mut self, a: &Action) {
+        if let Some(id) = self.take_pending(a) {
+            Self::warn(self.store.set_status(id, "ran", None));
+        }
+    }
+
+    pub fn skipped(&mut self, a: &Action, why: &str) {
+        match self.take_pending(a) {
+            Some(id) => {
+                Self::warn(self.store.set_status(id, "skipped", Some(why)));
+            }
+            None => {
+                Self::warn(self.store.insert_action(
+                    self.flight,
+                    self.step,
+                    self.waypoint,
+                    &logged_line(a, false),
+                    "pixels",
+                    "safe",
+                    "go",
+                    why,
+                    "skipped",
+                ));
+            }
+        }
+    }
+
+    pub fn finish(
+        mut self,
+        outcome: &str,
+        steps: u32,
+        actions: u32,
+        usage: Usage,
+        error: Option<&str>,
+    ) {
+        self.settle();
+        Self::warn(
+            self.store
+                .finish_flight(self.flight, outcome, steps, actions, usage, error),
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use wingmode_core::{Chord, Key, Target};
+
+    #[test]
+    fn records_a_flight_and_redacts_secrets() {
+        let mut rec = Recorder::begin(
+            Store::in_memory().unwrap(),
+            "Sign in",
+            "claude-haiku-5-5",
+            true,
+        )
+        .unwrap();
+        let id = rec.flight_id();
+        rec.step(1);
+        rec.waypoint(1, "Signing in");
+        let pw = Action::Type {
+            target: Some(Target::Element(3)),
+            text: "hunter2".into(),
+        };
+        rec.decision(
+            &pw,
+            "tree",
+            "secret",
+            "approved",
+            "this is a password field",
+        );
+        rec.ran(&pw);
+        let enter = Action::Key(Chord::new(vec![], Key::Enter));
+        rec.decision(
+            &enter,
+            "pixels",
+            "send",
+            "declined",
+            "Enter sends the message",
+        );
+        let usage = Usage {
+            input_tokens: 2000,
+            output_tokens: 80,
+            cached_input_tokens: 700,
+        };
+        let store = {
+            let Recorder { store, .. } = rec;
+            store
+                .finish_flight(id, "declined", 1, 1, usage, None)
+                .unwrap();
+            store
+        };
+        let d = store.detail(id).unwrap().unwrap();
+        assert_eq!(d.flight.outcome.as_deref(), Some("declined"));
+        assert_eq!(d.flight.cached_tokens, 700);
+        assert_eq!(d.waypoints[0].text, "Signing in");
+        assert_eq!(d.actions.len(), 2);
+        assert_eq!(d.actions[0].line, "type e3 (typed 7 characters)");
+        assert_eq!(d.actions[0].status, "ran");
+        assert_eq!(d.actions[0].waypoint, Some(1));
+        assert_eq!(d.actions[1].status, "declined");
+        assert!(!serde_json::to_string(&d).unwrap().contains("hunter2"));
+        assert_eq!(store.last_id().unwrap(), Some(id));
+        assert_eq!(store.flights(10).unwrap().len(), 1);
+        assert_eq!(store.clear().unwrap(), 1);
+        assert!(store.detail(id).unwrap().is_none());
+    }
+
+    #[test]
+    fn skipped_without_a_decision_is_still_written() {
+        let mut rec = Recorder::begin(Store::in_memory().unwrap(), "t", "m", true).unwrap();
+        let a = Action::Wait { ms: 5 };
+        rec.skipped(&a, "no reason");
+        let id = rec.flight_id();
+        let d = rec.store.detail(id).unwrap().unwrap();
+        assert_eq!(d.actions[0].status, "skipped");
+    }
+}

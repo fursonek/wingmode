@@ -1,0 +1,30 @@
+<!-- @dsCard group="Control" height=316 subtitle="Holding before sending or deleting" -->
+<!doctype html>
+<html><body class="wm-root" style="margin:0;padding:24px;display:flex;gap:24px;flex-wrap:wrap;align-items:flex-start">
+  <section class="wm-review" role="alertdialog" aria-labelledby="q1">
+    <div class="wm-review__over"><span>Holding · your OK</span><span>WP 04</span></div>
+    <h2 class="wm-review__q" id="q1">Send this email to 3 people?</h2>
+    <dl class="wm-review__detail">
+      <div><dt>to</dt><dd>ola@, marek@, team@</dd></div>
+      <div><dt>subject</dt><dd>Q1 numbers, final</dd></div>
+      <div><dt>attach</dt><dd>q1-final.xlsx</dd></div>
+    </dl>
+    <div class="wm-review__actions">
+      <button class="wm-btn wm-btn--primary">Send</button>
+      <button class="wm-btn wm-btn--secondary">Edit first</button>
+      <button class="wm-btn wm-btn--ghost">Cancel</button>
+    </div>
+  </section>
+  <section class="wm-review wm-review--danger" role="alertdialog" aria-labelledby="q2">
+    <div class="wm-review__over"><span>Permanent · your OK</span><span>WP 07</span></div>
+    <h2 class="wm-review__q" id="q2">Delete 12 files for good?</h2>
+    <dl class="wm-review__detail">
+      <div><dt>from</dt><dd>~/Downloads</dd></div>
+      <div><dt>size</dt><dd>1.4 GB</dd></div>
+    </dl>
+    <div class="wm-review__actions">
+      <button class="wm-btn wm-btn--danger">Delete 12 files</button>
+      <button class="wm-btn wm-btn--ghost">Keep them</button>
+    </div>
+  </section>
+</body></html>

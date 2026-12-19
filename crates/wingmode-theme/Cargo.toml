@@ -1,0 +1,13 @@
+[package]
+name = "wingmode-theme"
+description = "Wingmode brand tokens (colours, sizes) and fonts for the app and the overlay."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

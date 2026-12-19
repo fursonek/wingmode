@@ -1,0 +1,21 @@
+[package]
+name = "wingmode-flightlog"
+description = "The Wingmode flight log: every waypoint, action and safety decision, in SQLite on this computer."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[dependencies]
+wingmode-core.workspace = true
+wingmode-config.workspace = true
+rusqlite.workspace = true
+serde.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true

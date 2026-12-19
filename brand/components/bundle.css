@@ -1,0 +1,84 @@
+/* Wingmode components. Values come from tokens.css; fonts ship as files in project/fonts. */
+
+.wm-root { font-family: var(--font-sans); color: var(--ink); background: var(--surface-100); -webkit-font-smoothing: antialiased; }
+.wm-grid { background-image: radial-gradient(var(--line) 1.5px, transparent 1.5px); background-size: var(--space-7) var(--space-7); background-position: calc(var(--space-7) / 2) calc(var(--space-7) / 2); }
+
+/* Button */
+.wm-btn { display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2); height: var(--control-height); padding: 0 var(--space-4); border-radius: var(--radius-md); border: var(--stroke-hairline) solid transparent; font: 600 14px/20px var(--font-sans); cursor: pointer; transition: background-color 160ms ease-out, border-color 160ms ease-out, box-shadow 160ms ease-out; }
+.wm-btn:focus-visible { outline: var(--stroke-focus) solid var(--focus); outline-offset: 2px; }
+.wm-btn--primary { background: var(--ink); color: var(--on-ink); }
+.wm-btn--secondary { background: transparent; color: var(--ink); border-color: var(--line-strong); }
+.wm-btn--ghost { background: transparent; color: var(--ink-muted); }
+.wm-btn--ghost:hover, .wm-btn--secondary:hover { background: var(--surface-300); color: var(--ink); }
+.wm-btn--signal { background: var(--signal); color: var(--on-signal); }
+.wm-btn--signal:hover { box-shadow: var(--shadow-glow); }
+.wm-btn--danger { background: var(--danger); color: var(--on-danger); }
+.wm-btn--sm { height: 32px; padding: 0 var(--space-3); }
+.wm-btn[disabled] { opacity: .45; cursor: not-allowed; }
+
+/* Kbd */
+.wm-kbd { display: inline-flex; align-items: center; height: 24px; padding: 0 var(--space-2); border-radius: var(--radius-sm); border: var(--stroke-hairline) solid var(--line); background: var(--surface-300); color: var(--ink-muted); font: 500 12px/16px var(--font-mono); }
+
+/* Control badge: HUD caption in a pill */
+.wm-control { display: inline-flex; align-items: center; gap: var(--space-2); height: 30px; padding: 0 var(--space-3); border-radius: var(--radius-pill); font: 500 12px/16px var(--font-mono); letter-spacing: .12em; text-transform: uppercase; white-space: nowrap; }
+.wm-control__dot { width: 7px; height: 7px; border-radius: var(--radius-pill); background: currentColor; }
+.wm-control--agent { background: var(--signal); color: var(--on-signal); box-shadow: var(--shadow-glow); }
+.wm-control--agent .wm-control__dot { animation: wm-blink 1.4s steps(1) infinite; }
+.wm-control--you { background: var(--ice); color: var(--on-ice); }
+.wm-control--hold { background: transparent; color: var(--ink); border: var(--stroke-hairline) dashed var(--line-strong); }
+.wm-control--hold .wm-control__dot { background: transparent; box-shadow: inset 0 0 0 1.5px currentColor; }
+@keyframes wm-blink { 0% { opacity: 1; } 50% { opacity: .2; } }
+
+/* Screen brackets */
+.wm-screen { position: relative; border-radius: var(--radius-lg); overflow: hidden; background: var(--surface-200); border: var(--stroke-hairline) solid var(--line); }
+.wm-brackets { position: absolute; inset: var(--space-3); pointer-events: none; }
+.wm-brackets i { position: absolute; width: var(--bracket-arm); height: var(--bracket-arm); border: var(--stroke-bracket) solid var(--volt); filter: drop-shadow(0 0 1px #07090d) drop-shadow(0 0 1px #07090d); }
+.wm-brackets i:nth-child(1) { top: 0; left: 0; border-right: 0; border-bottom: 0; }
+.wm-brackets i:nth-child(2) { top: 0; right: 0; border-left: 0; border-bottom: 0; }
+.wm-brackets i:nth-child(3) { bottom: 0; left: 0; border-right: 0; border-top: 0; }
+.wm-brackets i:nth-child(4) { bottom: 0; right: 0; border-left: 0; border-top: 0; }
+.wm-brackets .wm-control { position: absolute; top: 0; left: 50%; transform: translateX(-50%); }
+
+/* Review card */
+.wm-review { width: 368px; padding: var(--space-5); border-radius: var(--radius-lg); background: var(--surface-200); border: var(--stroke-hairline) solid var(--line); box-shadow: var(--shadow-float); display: grid; gap: var(--space-4); }
+.wm-review__over { display: flex; align-items: center; justify-content: space-between; font: 500 12px/16px var(--font-mono); letter-spacing: .12em; text-transform: uppercase; color: var(--volt-text); }
+.wm-review__over span:last-child { color: var(--ink-muted); letter-spacing: 0; text-transform: none; }
+.wm-review--danger .wm-review__over span:first-child { color: var(--danger); }
+.wm-review__q { margin: 0; font: 600 20px/26px var(--font-sans); color: var(--ink); }
+.wm-review__detail { margin: 0; padding: var(--space-3) var(--space-4); border-radius: var(--radius-md); background: var(--surface-300); font: 500 13px/20px var(--font-mono); color: var(--ink); display: grid; }
+.wm-review__detail div { display: grid; grid-template-columns: 64px 1fr; gap: var(--space-2); }
+.wm-review__detail dt { color: var(--ink-muted); }
+.wm-review__detail dd { margin: 0; }
+.wm-review__actions { display: flex; gap: var(--space-2); }
+
+/* Command bar */
+.wm-command { display: flex; align-items: center; gap: var(--space-3); height: var(--command-height); padding: 0 var(--space-3) 0 var(--space-2); border-radius: var(--radius-pill); background: var(--surface-200); border: var(--stroke-hairline) solid var(--line-strong); box-shadow: var(--shadow-float); }
+.wm-command__mic { flex: none; width: var(--control-height); height: var(--control-height); border-radius: var(--radius-pill); border: 0; display: grid; place-items: center; background: var(--surface-300); color: var(--ink); cursor: pointer; }
+.wm-command__mic:focus-visible { outline: var(--stroke-focus) solid var(--focus); outline-offset: 2px; }
+.wm-command--listening .wm-command__mic { background: var(--signal); color: var(--on-signal); box-shadow: var(--shadow-glow); }
+.wm-command__input { flex: 1; min-width: 0; border: 0; background: transparent; color: var(--ink); font: 400 16px/24px var(--font-sans); outline: none; }
+.wm-command__input::placeholder { color: var(--ink-muted); }
+.wm-command__wave { display: flex; align-items: center; gap: 3px; height: 24px; }
+.wm-command__wave i { width: 3px; border-radius: var(--radius-pill); background: var(--volt-text); }
+
+/* Flight log */
+.wm-log { width: 400px; margin: 0; padding: var(--space-3) 0; list-style: none; border-radius: var(--radius-lg); background: var(--surface-200); border: var(--stroke-hairline) solid var(--line); }
+.wm-wp { position: relative; display: grid; grid-template-columns: 20px 44px 1fr auto; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-4); font: 400 14px/20px var(--font-sans); color: var(--ink); }
+.wm-wp::before { content: ""; position: absolute; left: calc(var(--space-4) + 9px); top: 0; bottom: 0; border-left: 2px dotted var(--ice-text); opacity: .6; }
+.wm-wp:first-child::before { top: 50%; }
+.wm-wp:last-child::before { bottom: 50%; }
+.wm-wp__pin { position: relative; width: 20px; height: 20px; border-radius: var(--radius-pill); background: var(--surface-200); border: 2px solid var(--ice-text); display: grid; place-items: center; }
+.wm-wp__pin::after { content: ""; width: 6px; height: 6px; border-radius: var(--radius-pill); background: var(--ice-text); }
+.wm-wp__no, .wm-wp__time { font: 500 13px/20px var(--font-mono); color: var(--ink-muted); }
+.wm-wp--now { background: var(--surface-300); font-weight: 600; }
+.wm-wp--now .wm-wp__pin { border-color: var(--volt-text); }
+.wm-wp--now .wm-wp__pin::after { background: var(--volt-text); }
+.wm-wp--now .wm-wp__no { color: var(--volt-text); }
+.wm-wp--next { color: var(--ink-muted); }
+.wm-wp--next .wm-wp__pin { border-style: dashed; border-color: var(--line-strong); }
+.wm-wp--next .wm-wp__pin::after { background: transparent; }
+
+@media (prefers-reduced-motion: reduce) {
+  .wm-control--agent .wm-control__dot { animation: none; }
+  .wm-btn { transition: none; }
+}

@@ -1,0 +1,21 @@
+[package]
+name = "wingmode-config"
+description = "Wingmode settings and secrets: API keys live in the OS credential store, never in files."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[dependencies]
+wingmode-core.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Security_Credentials",
+    "Win32_System_Console",
+] }
+
+[lints]
+workspace = true

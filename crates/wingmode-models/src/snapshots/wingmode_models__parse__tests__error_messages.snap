@@ -1,0 +1,12 @@
+---
+source: crates/wingmode-models/src/parse.rs
+expression: "errors.join(\"\\n\")"
+---
+line 1: unknown verb `launch`: `launch notepad`
+line 1: click needs @x,y or eN: `click 812,377`
+line 1: unterminated string: `type "unterminated`
+line 1: control character in a string: `type "carriagereturn"`
+line 1: hold class must be send, pay, delete, run or secret: `hold safe "Is this fine?"`
+line 1: unknown key or chord: `key ctrl+hyper+s`
+line 1: wait needs e.g. 500ms: `wait forever`
+line 1: `done` takes 0 argument(s), got 1: `done now`

@@ -1,0 +1,31 @@
+[package]
+name = "wingmode-input"
+description = "Mouse and keyboard injection for Wingmode: SendInput on Windows."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[dependencies]
+wingmode-core.workspace = true
+tracing.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Threading",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[features]
+# Lets tests construct a PhysicalPress. Never enabled by a shipped binary.
+unchecked-approval = []
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true

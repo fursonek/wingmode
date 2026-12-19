@@ -1,0 +1,121 @@
+//! The seams between the pilot and the platform. `wingmode-agent` is written against these
+//! traits only, so it builds and tests on any OS with fakes.
+
+use std::future::Future;
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+
+use crate::action::{Chord, MouseButton};
+use crate::error::Result;
+use crate::frame::{Frame, MonitorInfo};
+use crate::geometry::Point;
+
+/// A source of frames for one monitor.
+pub trait ScreenSource {
+    fn monitor(&self) -> &MonitorInfo;
+
+    /// Waits up to `timeout` for the screen to change. `Ok(None)` means nothing changed.
+    fn next_frame(&mut self, timeout: Duration) -> Result<Option<Frame>>;
+
+    /// The newest frame: a fresh one if the screen changed, otherwise the last one seen.
+    fn latest(&mut self) -> Result<Frame>;
+}
+
+/// How the pointer travels to its target.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Motion {
+    Instant,
+    /// Glide over `ms` milliseconds so the person can follow it.
+    Glide {
+        ms: u32,
+    },
+}
+
+/// The window that has the keyboard, for the safety rules.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Foreground {
+    /// Executable file name, lowercase, such as `outlook.exe`.
+    pub app: String,
+    pub title: String,
+}
+
+/// Mouse and keyboard injection. Coordinates are physical pixels on the virtual desktop.
+pub trait Injector {
+    fn pointer_move(&mut self, to: Point, motion: Motion) -> Result<()>;
+    fn button(&mut self, button: MouseButton, down: bool) -> Result<()>;
+    fn click(&mut self, button: MouseButton, count: u8) -> Result<()>;
+    /// Wheel notches; positive `dy` scrolls up, positive `dx` scrolls right.
+    fn scroll(&mut self, dx: i32, dy: i32) -> Result<()>;
+    fn key(&mut self, chord: &Chord) -> Result<()>;
+    fn type_text(&mut self, text: &str) -> Result<()>;
+    /// Brings forward the first visible top-level window whose title contains `query`
+    /// (case-insensitive). Returns the matched title, or `None` if nothing matched.
+    fn focus_window(&mut self, query: &str) -> Result<Option<String>>;
+    /// Releases every key and button Wingmode is holding. Always allowed.
+    fn release_all(&mut self) -> Result<()>;
+    /// The window that would receive the next key press, if the platform can tell.
+    fn foreground(&mut self) -> Option<Foreground> {
+        None
+    }
+}
+
+/// What the planner is asked.
+#[derive(Debug, Clone, Default)]
+pub struct PlanRequest {
+    pub system: String,
+    pub user: String,
+    /// One JPEG image, if this step needs pixels.
+    pub image_jpeg: Option<Vec<u8>>,
+    pub max_tokens: u32,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Usage {
+    /// All input tokens, cached ones included.
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    /// The part of `input_tokens` read from the provider's prompt cache.
+    #[serde(default)]
+    pub cached_input_tokens: u64,
+}
+
+impl Usage {
+    /// Adds another reply's tokens to these.
+    pub fn add(&mut self, other: Usage) {
+        self.input_tokens += other.input_tokens;
+        self.output_tokens += other.output_tokens;
+        self.cached_input_tokens += other.cached_input_tokens;
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct PlanReply {
+    pub text: String,
+    pub usage: Usage,
+}
+
+/// A model that turns a request into action lines.
+pub trait Provider {
+    fn plan(&self, req: &PlanRequest) -> impl Future<Output = Result<PlanReply>> + Send;
+
+    /// Like [`plan`](Self::plan), but hands each finished line of the reply to `on_line` as soon
+    /// as it arrives, so the first action can run while the model is still writing the rest.
+    /// The default waits for the whole reply, then hands over its lines.
+    fn plan_streaming(
+        &self,
+        req: &PlanRequest,
+        on_line: &(dyn Fn(&str) + Sync),
+    ) -> impl Future<Output = Result<PlanReply>> + Send
+    where
+        Self: Sync,
+    {
+        async move {
+            let reply = self.plan(req).await?;
+            for line in reply.text.lines() {
+                on_line(line);
+            }
+            Ok(reply)
+        }
+    }
+}
