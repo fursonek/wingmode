@@ -133,11 +133,44 @@ impl Gate {
         if ctx.typed_here.is_none() {
             ctx.typed_here = typed_here.clone();
         }
+        let run_text = match a {
+            Action::Type { text, .. } => {
+                let chunk = text.trim_end_matches(['\n', '\r']);
+                match &typed_here {
+                    Some(prev) => Some(format!("{prev}{chunk}")),
+                    None => Some(chunk.to_string()),
+                }
+            }
+            _ => typed_here.clone(),
+        };
+        if let Action::Type { .. } = a
+            && let Some(combined) = &run_text
+        {
+            ctx.typed_here = Some(combined.clone());
+        }
         let Assessment { class, why, refuse } = classify(a, &ctx);
         let declared = self.declared.take();
         match a {
             Action::Type { text, .. } => {
-                self.typed = Some((ctx.title.clone(), text.trim_end_matches('\n').to_string()))
+                let chunk = text.trim_end_matches(['\n', '\r']);
+                let next = match self.typed.take() {
+                    Some((title, mut prev)) if title == ctx.title => {
+                        prev.push_str(chunk);
+                        if prev.chars().count() > 512 {
+                            prev = prev
+                                .chars()
+                                .rev()
+                                .take(512)
+                                .collect::<String>()
+                                .chars()
+                                .rev()
+                                .collect();
+                        }
+                        prev
+                    }
+                    _ => chunk.to_string(),
+                };
+                self.typed = Some((ctx.title.clone(), next));
             }
             Action::Key(_) | Action::Click { .. } | Action::Focus(_) => self.typed = None,
             _ => {}
@@ -145,10 +178,6 @@ impl Gate {
         if refuse {
             return Decision::Refuse(why);
         }
-        let run_text = match a {
-            Action::Type { text, .. } => Some(text.trim_end_matches('\n').to_string()),
-            _ => typed_here,
-        };
         let (class, question, why) = match declared {
             Some((d, q)) => {
                 let why = if why.is_empty() {
@@ -267,6 +296,13 @@ mod tests {
         assert!(matches!(g.authorize(&typed("cmd"), &run), Decision::Go(_)));
         let Decision::Hold(req) = g.authorize(&enter(), &run) else {
             panic!("Enter after typing cmd should hold")
+        };
+        assert_eq!(req.question, "Run \"cmd\"?");
+        // Split typing must not bypass the Run dialog check.
+        assert!(matches!(g.authorize(&typed("cm"), &run), Decision::Go(_)));
+        assert!(matches!(g.authorize(&typed("d"), &run), Decision::Go(_)));
+        let Decision::Hold(req) = g.authorize(&enter(), &run) else {
+            panic!("Enter after split-typed cmd should hold")
         };
         assert_eq!(req.question, "Run \"cmd\"?");
     }

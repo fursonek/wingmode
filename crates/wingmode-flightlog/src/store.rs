@@ -402,6 +402,12 @@ impl Recorder {
     }
 
     pub fn skipped(&mut self, a: &Action, why: &str) {
+        self.skipped_with(a, "pixels", "safe", "go", why);
+    }
+
+    /// Marks the pending row for `a` skipped, or inserts a skipped row using the real gate
+    /// metadata (so secret `type` actions are always redacted).
+    pub fn skipped_with(&mut self, a: &Action, tier: &str, class: &str, verdict: &str, why: &str) {
         match self.take_pending(a) {
             Some(id) => {
                 Self::warn(self.store.set_status(id, "skipped", Some(why)));
@@ -411,10 +417,10 @@ impl Recorder {
                     self.flight,
                     self.step,
                     self.waypoint,
-                    &logged_line(a, false),
-                    "pixels",
-                    "safe",
-                    "go",
+                    &logged_line(a, class == "secret"),
+                    tier,
+                    class,
+                    verdict,
                     why,
                     "skipped",
                 ));
@@ -508,8 +514,18 @@ mod tests {
         let mut rec = Recorder::begin(Store::in_memory().unwrap(), "t", "m", true).unwrap();
         let a = Action::Wait { ms: 5 };
         rec.skipped(&a, "no reason");
+        let pw = Action::Type {
+            target: Some(Target::Element(1)),
+            text: "top-secret-pw".into(),
+        };
+        rec.skipped_with(&pw, "tree", "secret", "declined", "changed");
         let id = rec.flight_id();
         let d = rec.store.detail(id).unwrap().unwrap();
         assert_eq!(d.actions[0].status, "skipped");
+        assert_eq!(d.actions[1].tier, "tree");
+        assert_eq!(d.actions[1].class, "secret");
+        assert_eq!(d.actions[1].verdict, "declined");
+        assert_eq!(d.actions[1].line, "type e1 (typed 13 characters)");
+        assert!(!serde_json::to_string(&d).unwrap().contains("top-secret-pw"));
     }
 }

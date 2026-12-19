@@ -4,7 +4,7 @@ use std::process::ExitCode;
 use wingmode_agent::{
     FlightEvent, FlightOptions, Logbook, Operator, Outcome, PhysicalApproval, ReviewRequest, fly,
 };
-use wingmode_core::RiskClass;
+use wingmode_core::{RiskClass, escape_untrusted_text};
 use wingmode_models::AnyProvider;
 
 use crate::platform;
@@ -25,10 +25,19 @@ impl Operator for Terminal {
         };
         println!();
         println!("  {caption}");
-        println!("  {}", req.question);
-        println!("  {}", muted(&format!("next: {}", req.action)));
+        println!("  {}", escape_untrusted_text(&req.question));
+        println!(
+            "  {}",
+            muted(&format!(
+                "next: {}",
+                escape_untrusted_text(&req.action.to_string())
+            ))
+        );
         if !req.why.is_empty() {
-            println!("  {}", muted(&format!("why: {}", req.why)));
+            println!(
+                "  {}",
+                muted(&format!("why: {}", escape_untrusted_text(&req.why)))
+            );
         }
         print!("  {} ", muted("[y] go ahead   [N] cancel ›"));
         let _ = std::io::stdout().flush();
@@ -88,17 +97,29 @@ impl Operator for Terminal {
                 }
             }
             FlightEvent::Waypoint { n, text } => {
-                println!("{}  {text}", volt(&format!("WP {n:02}")))
+                println!(
+                    "{}  {}",
+                    volt(&format!("WP {n:02}")),
+                    escape_untrusted_text(text)
+                )
             }
-            FlightEvent::Act(a) => println!("        {}", muted(&a.to_string())),
+            FlightEvent::Act(a) => {
+                println!("        {}", muted(&escape_untrusted_text(&a.to_string())))
+            }
             FlightEvent::Skipped { action, why } => {
                 println!(
                     "        {} {}",
                     danger("skipped"),
-                    muted(&format!("{action}: {why}"))
+                    muted(&format!(
+                        "{}: {}",
+                        escape_untrusted_text(&action.to_string()),
+                        escape_untrusted_text(why)
+                    ))
                 )
             }
-            FlightEvent::Say(text) => println!("  {}", ice(&format!("“{text}”"))),
+            FlightEvent::Say(text) => {
+                println!("  {}", ice(&format!("“{}”", escape_untrusted_text(text))))
+            }
             FlightEvent::Gate {
                 action,
                 class,

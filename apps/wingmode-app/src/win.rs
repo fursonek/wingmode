@@ -243,7 +243,7 @@ pub fn spawn_shortcut(window: Hwnd, shared: Arc<Shortcut>, repaint: impl Fn() + 
                 }
                 shared.registered.store(true, Ordering::SeqCst);
                 let mut msg = MSG::default();
-                while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+                while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
                     if msg.message != WM_HOTKEY || msg.wParam != WPARAM(ID as usize) {
                         continue;
                     }

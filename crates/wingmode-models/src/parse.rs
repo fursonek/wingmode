@@ -23,6 +23,10 @@ enum Tok {
     Str(String),
 }
 
+fn is_forbidden(c: char) -> bool {
+    c.is_control() || wingmode_core::is_hidden_format_char(c)
+}
+
 fn tokenize(line: &str) -> Result<Vec<Tok>, String> {
     let mut toks = Vec::new();
     let mut chars = line.chars().peekable();
@@ -31,7 +35,7 @@ fn tokenize(line: &str) -> Result<Vec<Tok>, String> {
             chars.next();
             continue;
         }
-        if c.is_control() {
+        if is_forbidden(c) {
             return Err("control character outside a string".into());
         }
         if c == '"' {
@@ -51,7 +55,7 @@ fn tokenize(line: &str) -> Result<Vec<Tok>, String> {
                         Some(other) => return Err(format!("unknown escape \\{other}")),
                         None => return Err("unterminated string".into()),
                     },
-                    c if c.is_control() => return Err("control character in a string".into()),
+                    c if is_forbidden(c) => return Err("control character in a string".into()),
                     c => s.push(c),
                 }
             }
@@ -65,7 +69,7 @@ fn tokenize(line: &str) -> Result<Vec<Tok>, String> {
                 if c == ' ' || c == '\t' || c == '"' {
                     break;
                 }
-                if c.is_control() {
+                if is_forbidden(c) {
                     return Err("control character outside a string".into());
                 }
                 w.push(c);
@@ -193,9 +197,16 @@ pub fn parse_line(line: &str) -> Result<Option<Action>, String> {
         let text = text.trim();
         if !text.starts_with('"') && !text.is_empty() {
             match verb.to_ascii_lowercase().as_str() {
-                "wp" => return Ok(Some(Action::Waypoint(text.to_string()))),
-                "say" => return Ok(Some(Action::Say(text.to_string()))),
-                "note" => return Ok(Some(Action::Note(text.to_string()))),
+                "wp" | "say" | "note" => {
+                    if text.chars().any(is_forbidden) {
+                        return Err("control character in a string".into());
+                    }
+                    return Ok(Some(match verb.to_ascii_lowercase().as_str() {
+                        "wp" => Action::Waypoint(text.to_string()),
+                        "say" => Action::Say(text.to_string()),
+                        _ => Action::Note(text.to_string()),
+                    }));
+                }
                 _ => {}
             }
         }
@@ -412,6 +423,8 @@ mod tests {
         assert_eq!(parse_line("## Plan"), Ok(None));
         assert!(parse_line("clik e5").is_err());
         assert!(parse_line("press enter").is_err());
+        assert!(parse_line("wp Opening\r\x1b[2KFake").is_err());
+        assert!(parse_line("say hello\u{202E}world").is_err());
     }
 
     #[test]

@@ -6,7 +6,11 @@ use crate::loop_v0::{FlightEvent, FlightReport, Outcome};
 
 /// The flight log for one flight. Every method is best effort: a log failure never stops a
 /// flight.
-pub struct Logbook(Option<Recorder>, &'static str);
+pub struct Logbook {
+    rec: Option<Recorder>,
+    tier: &'static str,
+    last_gate: Option<(String, &'static str, &'static str)>,
+}
 
 impl Logbook {
     /// Opens the default flight log and starts a flight in it.
@@ -19,25 +23,37 @@ impl Logbook {
                     .map_err(|e| tracing::warn!("{e}"))
                     .ok()
             });
-        Self(rec, "pixels")
+        Self {
+            rec,
+            tier: "pixels",
+            last_gate: None,
+        }
     }
 
     /// A logbook that writes nothing.
     pub fn off() -> Self {
-        Self(None, "pixels")
+        Self {
+            rec: None,
+            tier: "pixels",
+            last_gate: None,
+        }
     }
 
     pub fn with(rec: Recorder) -> Self {
-        Self(Some(rec), "pixels")
+        Self {
+            rec: Some(rec),
+            tier: "pixels",
+            last_gate: None,
+        }
     }
 
     pub fn flight_id(&self) -> Option<i64> {
-        self.0.as_ref().map(Recorder::flight_id)
+        self.rec.as_ref().map(Recorder::flight_id)
     }
 
     pub fn event(&mut self, ev: &FlightEvent<'_>) {
-        let Some(r) = &mut self.0 else { return };
-        let tier = self.1;
+        let Some(r) = &mut self.rec else { return };
+        let tier = self.tier;
         match ev {
             FlightEvent::Step { n } => r.step(*n),
             FlightEvent::Waypoint { n, text } => r.waypoint(*n, text),
@@ -46,15 +62,25 @@ impl Logbook {
                 class,
                 verdict,
                 why,
-            } => r.decision(action, tier, class.as_str(), verdict.as_str(), why),
-            FlightEvent::Skipped { action, why } => r.skipped(action, why),
-            FlightEvent::Planned { tier, .. } | FlightEvent::Tier(tier) => self.1 = tier,
+            } => {
+                self.last_gate = Some((action.to_string(), class.as_str(), verdict.as_str()));
+                r.decision(action, tier, class.as_str(), verdict.as_str(), why);
+            }
+            FlightEvent::Skipped { action, why } => {
+                let (class, verdict) = self
+                    .last_gate
+                    .as_ref()
+                    .filter(|(line, _, _)| *line == action.to_string())
+                    .map_or(("safe", "go"), |(_, c, v)| (*c, *v));
+                r.skipped_with(action, tier, class, verdict, why);
+            }
+            FlightEvent::Planned { tier, .. } | FlightEvent::Tier(tier) => self.tier = tier,
             FlightEvent::Act(_) | FlightEvent::Say(_) => {}
         }
     }
 
     pub fn finish(self, result: &Result<FlightReport, String>) {
-        let Self(Some(r), _) = self else { return };
+        let Some(r) = self.rec else { return };
         match result {
             Ok(rep) => r.finish(
                 outcome_word(&rep.outcome),

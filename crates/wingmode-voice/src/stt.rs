@@ -50,8 +50,8 @@ impl Parakeet {
     pub fn transcribe(&self, rate: u32, samples: &[f32]) -> Transcript {
         let audio = Duration::from_secs_f64(samples.len() as f64 / f64::from(rate.max(1)));
         let t0 = Instant::now();
-        // Too short to hold a word: a click, not speech.
-        if audio < Duration::from_millis(250) {
+        // Too short to hold a word (or invalid rate): a click, not speech.
+        if rate == 0 || samples.is_empty() || audio < Duration::from_millis(250) {
             return Transcript {
                 text: String::new(),
                 audio,
@@ -94,9 +94,16 @@ fn threads() -> i32 {
     (n / 2).clamp(1, 8) as i32
 }
 
-/// Collapse runs of whitespace and trim.
+/// Collapse runs of whitespace, drop control/hidden format chars, and trim.
 fn tidy(s: &str) -> String {
-    s.split_whitespace().collect::<Vec<_>>().join(" ")
+    s.chars()
+        .filter(|&c| {
+            c.is_whitespace() || (!c.is_control() && !wingmode_core::is_hidden_format_char(c))
+        })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 #[cfg(test)]

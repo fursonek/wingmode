@@ -122,7 +122,12 @@ pub struct FlightConfig {
 fn provider(cfg: &FlightConfig) -> wingmode_core::Result<AnyProvider> {
     // A developer override: an OpenAI-compatible endpoint from the environment.
     if std::env::var("WINGMODE_BASE_URL").is_ok_and(|v| !v.is_empty()) {
-        return AnyProvider::from_env();
+        return AnyProvider::from_env_with(|kind| match kind {
+            wingmode_models::ProviderKind::Claude => cfg.api_key.clone(),
+            wingmode_models::ProviderKind::OpenAiCompat => {
+                wingmode_config::Secret::OpenAi.get().ok().flatten()
+            }
+        });
     }
     let mut c = ClaudeConfig::from_env();
     c.model = cfg.settings.model.clone();

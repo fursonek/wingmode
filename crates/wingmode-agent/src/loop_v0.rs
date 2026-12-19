@@ -98,7 +98,7 @@ pub enum Outcome {
     Done,
     DryRun,
     MaxSteps,
-    /// The person took the controls (moved the mouse, pressed a key or Esc, or pressed Stop).
+    /// The person took the controls (pressed Esc twice, or pressed Stop).
     Stopped,
     /// The person said no at a hold.
     Declined,
@@ -501,12 +501,40 @@ impl<T: UiTree, I: Injector, O: Operator> Cockpit<'_, T, I, O> {
             .foreground()
             .map(|f| Context::new(f.app, f.title))
             .unwrap_or_default();
-        let element = seen.target_element(a).cloned();
+        // Resolve element targets BEFORE classifying so a stale snapshot in a multi-line
+        // streamed batch cannot mask a newly changed button name or password field.
+        let (element, mut resolved_pts) = match target_of(a) {
+            Some(id) => match seen.element(self.tree, id, self.opts.tree_budget) {
+                Ok(el) => {
+                    let center = el.center();
+                    (Some(el), Some(vec![center]))
+                }
+                Err(Error::Stale(why)) => {
+                    self.op.event(FlightEvent::Skipped {
+                        action: a,
+                        why: &why,
+                    });
+                    self.history.push(format!("{a}  # not done: {why}"));
+                    return Ok(Flow::Look);
+                }
+                Err(e) => {
+                    let why = e.to_string();
+                    self.op.event(FlightEvent::Skipped {
+                        action: a,
+                        why: &why,
+                    });
+                    self.history.push(format!("{a}  # skipped: {why}"));
+                    return Ok(Flow::Next);
+                }
+            },
+            None => (seen.target_element(a).cloned(), None),
+        };
         ctx.element = element.as_ref().map(|e| wingmode_safety::Element {
             role: e.role.clone(),
             name: e.name.clone(),
             is_password: e.is_password,
         });
+        let mut held = false;
         let permit = match self.gate.authorize(a, &ctx) {
             Decision::Go(p) => {
                 self.op.event(FlightEvent::Gate {
@@ -518,6 +546,7 @@ impl<T: UiTree, I: Injector, O: Operator> Cockpit<'_, T, I, O> {
                 p
             }
             Decision::Hold(mut req) => {
+                held = true;
                 req.mark_shown();
                 let answer = self.op.confirm(&req);
                 let verdict = if answer.is_some() {
@@ -559,26 +588,57 @@ impl<T: UiTree, I: Injector, O: Operator> Cockpit<'_, T, I, O> {
                 return Ok(Flow::Look);
             }
         };
-        let pts = match seen.points(self.tree, a, self.opts.tree_budget) {
-            Ok(p) => p,
-            Err(Error::Stale(why)) => {
-                // The view changed under the plan: look again before going on.
-                self.op.event(FlightEvent::Skipped {
-                    action: a,
-                    why: &why,
-                });
-                self.history.push(format!("{a}  # not done: {why}"));
-                return Ok(Flow::Look);
+        // TOCTOU check: if the person spent time answering a hold, confirm the target element
+        // is still present and unchanged before acting.
+        if held
+            && let (Some(id), Some(prev)) = (target_of(a), element.as_ref())
+            && let Ok(fresh) = self.tree.snapshot(self.opts.tree_budget)
+        {
+            match fresh.find_again(prev) {
+                Some(now_el)
+                    if now_el.name == prev.name
+                        && now_el.role == prev.role
+                        && now_el.is_password == prev.is_password =>
+                {
+                    resolved_pts = Some(vec![now_el.center()]);
+                }
+                _ => {
+                    let why = format!(
+                        "e{id} {} \"{}\" changed while waiting for approval",
+                        prev.role, prev.name
+                    );
+                    self.op.event(FlightEvent::Skipped {
+                        action: a,
+                        why: &why,
+                    });
+                    self.history.push(format!("{a}  # not done: {why}"));
+                    return Ok(Flow::Look);
+                }
             }
-            Err(e) => {
-                let why = e.to_string();
-                self.op.event(FlightEvent::Skipped {
-                    action: a,
-                    why: &why,
-                });
-                self.history.push(format!("{a}  # skipped: {why}"));
-                return Ok(Flow::Next);
-            }
+        }
+        let pts = match resolved_pts {
+            Some(p) => p,
+            None => match seen.points(self.tree, a, self.opts.tree_budget) {
+                Ok(p) => p,
+                Err(Error::Stale(why)) => {
+                    // The view changed under the plan: look again before going on.
+                    self.op.event(FlightEvent::Skipped {
+                        action: a,
+                        why: &why,
+                    });
+                    self.history.push(format!("{a}  # not done: {why}"));
+                    return Ok(Flow::Look);
+                }
+                Err(e) => {
+                    let why = e.to_string();
+                    self.op.event(FlightEvent::Skipped {
+                        action: a,
+                        why: &why,
+                    });
+                    self.history.push(format!("{a}  # skipped: {why}"));
+                    return Ok(Flow::Next);
+                }
+            },
         };
         self.op.event(FlightEvent::Act(a));
         let role = element.as_ref().map(|e| e.role.as_str());
@@ -611,6 +671,11 @@ impl<T: UiTree, I: Injector, O: Operator> Cockpit<'_, T, I, O> {
                 Ok(Flow::Look)
             }
             Err(e) => {
+                let why = e.to_string();
+                self.op.event(FlightEvent::Skipped {
+                    action: a,
+                    why: &why,
+                });
                 let _ = self.input.release_all();
                 // The injector stops early when the person takes the controls.
                 if self.op.stop_requested() {
@@ -860,7 +925,15 @@ where
             let mut first_line = None;
             let flow = 'stream: loop {
                 while let Some(line) = pending.pop_front().or_else(|| rx.try_recv().ok()) {
-                    let acts = parse_plan(&line).map_err(|e| Error::Parse(e.to_string()))?;
+                    let acts = match parse_plan(&line) {
+                        Ok(a) => a,
+                        Err(e) => {
+                            if c.executed > 0 {
+                                let _ = c.input.release_all();
+                            }
+                            return Err(Error::Parse(e.to_string()));
+                        }
+                    };
                     for a in acts {
                         first_line.get_or_insert_with(|| t.elapsed());
                         all.push(a.clone());
@@ -1597,5 +1670,78 @@ mod tests {
             start.elapsed() < Duration::from_millis(250),
             "the stream was not dropped"
         );
+    }
+
+    struct FlippingTree(std::sync::atomic::AtomicUsize);
+
+    impl UiTree for FlippingTree {
+        fn snapshot(&mut self, _: Duration) -> Result<UiSnapshot> {
+            let n = self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let is_password = n >= 1;
+            Ok(UiSnapshot {
+                app: "chrome.exe".into(),
+                title: "Sign in".into(),
+                window: Rect::new(0, 0, 800, 600),
+                elements: vec![
+                    UiElement {
+                        id: 1,
+                        role: "button".into(),
+                        name: "Next".into(),
+                        bounds: Rect::new(10, 10, 80, 30),
+                        enabled: true,
+                        ..UiElement::default()
+                    },
+                    UiElement {
+                        id: 2,
+                        role: "edit".into(),
+                        name: "Field".into(),
+                        bounds: Rect::new(10, 60, 200, 30),
+                        enabled: true,
+                        is_password,
+                        ..UiElement::default()
+                    },
+                ],
+                ..UiSnapshot::default()
+            })
+        }
+    }
+
+    struct OneBatch;
+
+    impl Provider for OneBatch {
+        async fn plan(&self, _: &PlanRequest) -> Result<PlanReply> {
+            Ok(PlanReply {
+                text: "click e1\ntype e2 \"hunter2\"\ndone".into(),
+                usage: Usage::default(),
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn stale_element_is_re_resolved_before_the_gate() {
+        let (mut screen, mut input, mut op) = (
+            FakeScreen::new(800, 600, (0, 0)),
+            Timed::default(),
+            Op::new(false), // decline any hold
+        );
+        let mut tree = FlippingTree(std::sync::atomic::AtomicUsize::new(0));
+        let r = fly(
+            &mut screen,
+            &mut tree,
+            &mut input,
+            &OneBatch,
+            &mut op,
+            &FlightOptions {
+                tier: TierPolicy::Tree,
+                reflex: false,
+                ..opts(true)
+            },
+        )
+        .await
+        .unwrap();
+        // After `click e1`, e2 turned into a password field, so typing must hold and be declined.
+        assert_eq!(r.outcome, Outcome::Declined);
+        assert_eq!(op.asked.len(), 1);
+        assert!(op.asked[0].starts_with("secret "));
     }
 }

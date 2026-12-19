@@ -324,7 +324,7 @@ fn run(
             visible: false,
         };
         let mut msg = MSG::default();
-        while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+        while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
             if msg.message == WM_WAKE {
                 while let Ok(cmd) = rx.try_recv() {
                     match cmd {

@@ -109,7 +109,9 @@ impl Assessment {
 
 /// Whether `name` starts with one of `words` as a whole word or phrase.
 fn names(name: &str, words: &[&'static str]) -> Option<&'static str> {
-    let n = name.trim().to_lowercase();
+    let n = wingmode_core::strip_format_chars(name)
+        .trim()
+        .to_lowercase();
     words.iter().copied().find(|w| {
         n.strip_prefix(w)
             .is_some_and(|rest| rest.chars().next().is_none_or(|c| !c.is_alphanumeric()))
@@ -117,7 +119,7 @@ fn names(name: &str, words: &[&'static str]) -> Option<&'static str> {
 }
 
 fn denied_word(s: &str) -> Option<&'static str> {
-    let s = s.to_lowercase();
+    let s = wingmode_core::strip_format_chars(s).to_lowercase();
     DENY_WORDS.iter().copied().find(|w| s.contains(w))
 }
 
@@ -221,8 +223,8 @@ pub fn classify(a: &Action, ctx: &Context) -> Assessment {
             if on_element(target) && element.is_some_and(secret_field) {
                 r = Assessment::of(RiskClass::Secret, "this is a password field");
             }
-            if text.contains('\n') {
-                r = r.max(enter_here(ctx, Some(text.trim_end_matches('\n'))));
+            if text.contains(['\n', '\r']) {
+                r = r.max(enter_here(ctx, Some(text.trim_end_matches(['\n', '\r']))));
             }
             r
         }
@@ -375,6 +377,23 @@ mod tests {
             text: "x".into(),
         };
         assert_eq!(class(&a, &ctx), RiskClass::Secret);
+        for name in ["OTP", "2FA code", "CVV", "API token", "IBAN", "Haslo"] {
+            let mut c = Context::new("chrome.exe", "Sign in");
+            c.element = Some(Element {
+                role: "edit".into(),
+                name: name.into(),
+                is_password: false,
+            });
+            assert_eq!(class(&a, &c), RiskClass::Secret, "{name}");
+        }
+    }
+
+    #[test]
+    fn hidden_format_chars_do_not_bypass_rules() {
+        let (a, ctx) = click_e("Se\u{200B}nd");
+        assert_eq!(class(&a, &ctx), RiskClass::Send);
+        let titled = Context::new("chrome.exe", "1\u{200B}Password - Google Chrome");
+        assert!(classify(&key("enter"), &titled).refuse);
     }
 
     #[test]

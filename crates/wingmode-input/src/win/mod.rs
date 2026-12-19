@@ -276,10 +276,20 @@ impl Injector for SendInputInjector {
     fn scroll(&mut self, dx: i32, dy: i32) -> Result<()> {
         let mut events = Vec::new();
         if dy != 0 {
-            events.push(mouse(0, 0, (dy * 120) as u32, MOUSEEVENTF_WHEEL));
+            events.push(mouse(
+                0,
+                0,
+                dy.saturating_mul(120) as u32,
+                MOUSEEVENTF_WHEEL,
+            ));
         }
         if dx != 0 {
-            events.push(mouse(0, 0, (dx * 120) as u32, MOUSEEVENTF_HWHEEL));
+            events.push(mouse(
+                0,
+                0,
+                dx.saturating_mul(120) as u32,
+                MOUSEEVENTF_HWHEEL,
+            ));
         }
         send(&events)
     }
@@ -297,7 +307,9 @@ impl Injector for SendInputInjector {
         events.extend(mod_vks.iter().rev().map(|&m| key_event(m, true)));
         self.held_keys.extend(&mod_vks);
         let r = send(&events);
-        self.held_keys.clear();
+        if r.is_ok() {
+            self.held_keys.clear();
+        }
         r
     }
 
@@ -305,10 +317,8 @@ impl Injector for SendInputInjector {
         // One character per SendInput, paced. Bursts of key events confuse apps that read
         // input asynchronously (the Windows 11 Notepad drops and repeats characters when 24
         // arrive at once), so this types at about 100 characters a second, like a fast typist.
-        for (i, c) in text.chars().enumerate() {
-            if i % 8 == 0 {
-                stop_if_taken()?;
-            }
+        for c in text.chars() {
+            stop_if_taken()?;
             let mut events = Vec::with_capacity(4);
             let pause = match c {
                 '\r' => continue,
@@ -345,8 +355,16 @@ impl Injector for SendInputInjector {
     }
 
     fn focus_window(&mut self, query: &str) -> Result<Option<String>> {
+        use windows::Win32::System::Threading::GetCurrentProcessId;
+        use windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
+
+        let needle = query.trim().to_lowercase();
+        if needle.is_empty() {
+            return Ok(None);
+        }
         struct Search {
             needle: String,
+            own_pid: u32,
             found: Option<(HWND, String)>,
         }
         unsafe extern "system" fn visit(hwnd: HWND, lparam: LPARAM) -> BOOL {
@@ -356,6 +374,11 @@ impl Injector for SendInputInjector {
             // SAFETY: `hwnd` comes from EnumWindows; the buffer is a local.
             unsafe {
                 if !IsWindowVisible(hwnd).as_bool() {
+                    return BOOL(1);
+                }
+                let mut pid = 0u32;
+                GetWindowThreadProcessId(hwnd, Some(&mut pid));
+                if pid == search.own_pid {
                     return BOOL(1);
                 }
                 let mut buf = [0u16; 512];
@@ -371,8 +394,11 @@ impl Injector for SendInputInjector {
             }
             BOOL(1)
         }
+        // SAFETY: returns the calling process's id.
+        let own_pid = unsafe { GetCurrentProcessId() };
         let mut search = Search {
-            needle: query.to_lowercase(),
+            needle,
+            own_pid,
             found: None,
         };
         // SAFETY: the callback only dereferences `lparam` as the `Search` we pass, which

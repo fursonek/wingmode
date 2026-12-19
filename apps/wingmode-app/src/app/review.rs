@@ -1,26 +1,36 @@
 //! The review card: one question before anything permanent, with what exactly would happen.
 
+use std::time::Duration;
+
 use eframe::egui::{self, Align, CornerRadius, Key, Layout, Margin, Sense, Stroke, vec2};
-use wingmode_core::RiskClass;
+use wingmode_core::{RiskClass, escape_untrusted_text};
 
 use super::WingmodeApp;
 use crate::flight::{HOLD_TIMEOUT, HoldAnswer};
 use crate::style::*;
 use crate::widgets::*;
 
+/// Ignore Approve clicks right after the card appears (prevents clickjacking and stray taps).
+const REVIEW_SETTLE: Duration = Duration::from_millis(400);
+
 impl WingmodeApp {
     pub(super) fn review_card(&mut self, ui: &mut egui::Ui) {
         let Some(h) = &self.hold else { return };
         let danger = matches!(h.class, RiskClass::Delete | RiskClass::Pay);
         let tone = if danger { DANGER } else { ICE };
-        let question = h.question.clone();
-        let next = h.next.clone();
-        let why = h.why.clone();
-        let app = h.app.clone();
+        let question = escape_untrusted_text(&h.question);
+        let next = h.next.as_deref().map(escape_untrusted_text);
+        let why = escape_untrusted_text(&h.why);
+        let app = h.app.as_deref().map(escape_untrusted_text);
         let wp = h.waypoint;
-        let wp_text = h.waypoint_text.clone();
+        let wp_text = h.waypoint_text.as_deref().map(escape_untrusted_text);
         let class = h.class;
-        let left = HOLD_TIMEOUT.saturating_sub(h.shown.elapsed());
+        let elapsed = h.shown.elapsed();
+        let settled = elapsed >= REVIEW_SETTLE;
+        if !settled {
+            ui.ctx().request_repaint_after(REVIEW_SETTLE - elapsed);
+        }
+        let left = HOLD_TIMEOUT.saturating_sub(elapsed);
         let left_frac = left.as_secs_f32() / HOLD_TIMEOUT.as_secs_f32();
         let mut answer = None;
 
@@ -92,9 +102,11 @@ impl WingmodeApp {
                 } else {
                     ButtonStyle::Primary
                 };
-                if button(ui, verb(class), style).clicked() {
-                    answer = Some(HoldAnswer::Approve);
-                }
+                ui.add_enabled_ui(settled, |ui| {
+                    if button(ui, verb(class), style).clicked() && settled {
+                        answer = Some(HoldAnswer::Approve);
+                    }
+                });
                 if button(ui, "Edit first", ButtonStyle::Secondary)
                     .on_hover_text("Stop here and take the controls yourself")
                     .clicked()

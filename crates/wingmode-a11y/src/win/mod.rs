@@ -172,7 +172,7 @@ impl UiaTree {
             }
             let mut buf = [0u16; 512];
             let n = GetWindowTextW(hwnd, &mut buf).max(0) as usize;
-            let title = String::from_utf16_lossy(&buf[..n]);
+            let title = wingmode_core::strip_format_chars(&String::from_utf16_lossy(&buf[..n]));
             let mut wr = RECT::default();
             let _ = GetWindowRect(hwnd, &mut wr);
             let app = wingmode_app_name(pid);
@@ -200,17 +200,19 @@ impl UiaTree {
                 if bounds.w <= 1 || bounds.h <= 1 {
                     continue;
                 }
-                let name = e
-                    .CachedName()
-                    .map(|b| b.display().to_string())
-                    .unwrap_or_default()
-                    .trim()
-                    .to_string();
+                let name = wingmode_core::strip_format_chars(
+                    &e.CachedName()
+                        .map(|b| b.display().to_string())
+                        .unwrap_or_default(),
+                )
+                .trim()
+                .to_string();
                 let is_password = bool_prop(&e, UIA_IsPasswordPropertyId);
                 let value = if is_password {
                     None
                 } else {
                     string_prop(&e, UIA_ValueValuePropertyId)
+                        .map(|v| wingmode_core::strip_format_chars(&v))
                 };
                 let focusable = bool_prop(&e, UIA_IsKeyboardFocusablePropertyId);
                 let has_text = !name.is_empty() || value.as_deref().is_some_and(|v| !v.is_empty());
@@ -255,8 +257,13 @@ pub fn find_window(query: &str) -> Option<(isize, String)> {
     use windows::Win32::Foundation::LPARAM;
     use windows::Win32::UI::WindowsAndMessaging::{EnumWindows, IsWindowVisible};
     use windows::core::BOOL;
+    let needle = query.trim().to_lowercase();
+    if needle.is_empty() {
+        return None;
+    }
     struct Search {
         needle: String,
+        own_pid: u32,
         found: Option<(isize, String)>,
     }
     unsafe extern "system" fn visit(hwnd: HWND, lparam: LPARAM) -> BOOL {
@@ -266,6 +273,11 @@ pub fn find_window(query: &str) -> Option<(isize, String)> {
         // SAFETY: read-only queries on a window EnumWindows handed us.
         let n = unsafe {
             if !IsWindowVisible(hwnd).as_bool() {
+                return BOOL(1);
+            }
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(hwnd, Some(&mut pid));
+            if pid == search.own_pid {
                 return BOOL(1);
             }
             GetWindowTextW(hwnd, &mut buf)
@@ -279,8 +291,11 @@ pub fn find_window(query: &str) -> Option<(isize, String)> {
         }
         BOOL(1)
     }
+    // SAFETY: returns the calling process's id.
+    let own_pid = unsafe { GetCurrentProcessId() };
     let mut search = Search {
-        needle: query.to_lowercase(),
+        needle,
+        own_pid,
         found: None,
     };
     // SAFETY: the callback only uses `lparam` as the `Search` passed here.

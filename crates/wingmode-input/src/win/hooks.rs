@@ -17,10 +17,11 @@ use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, DispatchMessageW, GetMessageW, HC_ACTION, KBDLLHOOKSTRUCT, MSG, MSLLHOOKSTRUCT,
-    PostThreadMessageW, SetWindowsHookExW, TranslateMessage, UnhookWindowsHookEx, WH_KEYBOARD_LL,
-    WH_MOUSE_LL, WM_KEYDOWN, WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_QUIT, WM_RBUTTONDOWN,
-    WM_SYSKEYDOWN, WM_XBUTTONDOWN,
+    CallNextHookEx, DispatchMessageW, GetMessageW, HC_ACTION, KBDLLHOOKSTRUCT, LLKHF_INJECTED,
+    LLMHF_INJECTED, LLMHF_LOWER_IL_INJECTED, MSG, MSLLHOOKSTRUCT, PostThreadMessageW,
+    SetWindowsHookExW, TranslateMessage, UnhookWindowsHookEx, WH_KEYBOARD_LL, WH_MOUSE_LL,
+    WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_QUIT, WM_RBUTTONDOWN, WM_SYSKEYDOWN,
+    WM_SYSKEYUP, WM_XBUTTONDOWN,
 };
 use wingmode_core::{Error, Result};
 
@@ -37,15 +38,29 @@ pub enum Takeover {
     Keyboard,
 }
 
+/// Keyboard low-level hook flag for events injected from a lower-integrity process.
+const LLKHF_LOWER_IL_INJECTED: u32 = 0x02;
+
+/// True for mouse events injected by Wingmode or by any other process.
+fn is_injected_mouse(flags: u32, extra_info: usize) -> bool {
+    extra_info == INJECTED_TAG || (flags & (LLMHF_INJECTED | LLMHF_LOWER_IL_INJECTED)) != 0
+}
+
+/// True for keyboard events injected by Wingmode or by any other process.
+fn is_injected_key(flags: u32, extra_info: usize) -> bool {
+    extra_info == INJECTED_TAG || (flags & (LLKHF_INJECTED.0 | LLKHF_LOWER_IL_INJECTED)) != 0
+}
+
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 static TAKEN: AtomicU32 = AtomicU32::new(0); // 0 none, 1 mouse, 2 keyboard
 static TAKEN_AT_US: AtomicU64 = AtomicU64::new(0);
 /// When the person last pressed Esc (µs from `EPOCH`, 0 for none).
 static LAST_ESC_US: AtomicU64 = AtomicU64::new(0);
+/// Tracks whether Esc is currently held so key autorepeat cannot fake a double-Esc.
+static ESC_DOWN: AtomicBool = AtomicBool::new(false);
 static EPOCH: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
-/// The newest physical button or key press (µs from `EPOCH`, 0 for none) and its kind.
-static LAST_PRESS_US: AtomicU64 = AtomicU64::new(0);
-static LAST_PRESS_KEY: AtomicBool = AtomicBool::new(false);
+/// The newest physical button or key press packed as `(us << 1) | key_bit` (0 for none).
+static LAST_PRESS: AtomicU64 = AtomicU64::new(0);
 /// The message and flags of the event that took the controls, for diagnostics.
 static CAUSE: AtomicU64 = AtomicU64::new(0);
 
@@ -85,18 +100,19 @@ fn take(kind: Takeover) {
 }
 
 fn note_press(key: bool) {
-    LAST_PRESS_KEY.store(key, Ordering::SeqCst);
-    LAST_PRESS_US.store(now_us(), Ordering::SeqCst);
+    let packed = (now_us() << 1) | u64::from(key);
+    LAST_PRESS.store(packed, Ordering::SeqCst);
 }
 
 /// The newest physical button or key press seen by the active hooks.
 pub(crate) fn last_press() -> Option<crate::PhysicalPress> {
-    let us = LAST_PRESS_US.load(Ordering::SeqCst);
+    let packed = LAST_PRESS.load(Ordering::SeqCst);
+    let us = packed >> 1;
     if us == 0 || !ACTIVE.load(Ordering::SeqCst) {
         return None;
     }
     let at = *EPOCH.get()? + Duration::from_micros(us - 1);
-    let kind = if LAST_PRESS_KEY.load(Ordering::SeqCst) {
+    let kind = if packed & 1 == 1 {
         crate::PressKind::Key
     } else {
         crate::PressKind::Button
@@ -118,7 +134,7 @@ unsafe extern "system" fn mouse_proc(code: i32, wparam: WPARAM, lparam: LPARAM) 
     if code == HC_ACTION as i32 {
         // SAFETY: for WH_MOUSE_LL with HC_ACTION, lparam points at an MSLLHOOKSTRUCT.
         let info = unsafe { &*(lparam.0 as *const MSLLHOOKSTRUCT) };
-        if info.dwExtraInfo != INJECTED_TAG
+        if !is_injected_mouse(info.flags, info.dwExtraInfo)
             && matches!(
                 wparam.0 as u32,
                 WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN
@@ -136,15 +152,21 @@ unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARA
     if code == HC_ACTION as i32 {
         // SAFETY: for WH_KEYBOARD_LL with HC_ACTION, lparam points at a KBDLLHOOKSTRUCT.
         let info = unsafe { &*(lparam.0 as *const KBDLLHOOKSTRUCT) };
-        let down = matches!(wparam.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
-        if down && info.dwExtraInfo != INJECTED_TAG {
-            note_press(true);
-            if info.vkCode == VK_ESCAPE {
-                let t = now_us();
-                let last = LAST_ESC_US.swap(t, Ordering::SeqCst);
-                if last != 0 && t - last <= PANIC_WINDOW.as_micros() as u64 {
-                    note_cause(wparam.0 as u32, info.flags.0, info.vkCode);
-                    take(Takeover::Keyboard);
+        let msg = wparam.0 as u32;
+        let down = matches!(msg, WM_KEYDOWN | WM_SYSKEYDOWN);
+        let up = matches!(msg, WM_KEYUP | WM_SYSKEYUP);
+        if !is_injected_key(info.flags.0, info.dwExtraInfo) {
+            if up && info.vkCode == VK_ESCAPE {
+                ESC_DOWN.store(false, Ordering::SeqCst);
+            } else if down {
+                note_press(true);
+                if info.vkCode == VK_ESCAPE && !ESC_DOWN.swap(true, Ordering::SeqCst) {
+                    let t = now_us();
+                    let last = LAST_ESC_US.swap(t, Ordering::SeqCst);
+                    if last != 0 && t - last <= PANIC_WINDOW.as_micros() as u64 {
+                        note_cause(msg, info.flags.0, info.vkCode);
+                        take(Takeover::Keyboard);
+                    }
                 }
             }
         }
@@ -167,7 +189,8 @@ impl Handover {
         }
         TAKEN.store(0, Ordering::SeqCst);
         LAST_ESC_US.store(0, Ordering::SeqCst);
-        LAST_PRESS_US.store(0, Ordering::SeqCst);
+        ESC_DOWN.store(false, Ordering::SeqCst);
+        LAST_PRESS.store(0, Ordering::SeqCst);
         let _ = now_us();
         let (tx, rx) = mpsc::channel::<std::result::Result<u32, String>>();
         let thread = std::thread::Builder::new()
@@ -195,7 +218,7 @@ impl Handover {
                     };
                     let _ = tx.send(Ok(GetCurrentThreadId()));
                     let mut msg = MSG::default();
-                    while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+                    while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
                         let _ = TranslateMessage(&msg);
                         DispatchMessageW(&msg);
                     }
@@ -229,6 +252,7 @@ impl Handover {
     pub fn reset(&self) {
         TAKEN.store(0, Ordering::SeqCst);
         LAST_ESC_US.store(0, Ordering::SeqCst);
+        ESC_DOWN.store(false, Ordering::SeqCst);
     }
 }
 
@@ -251,6 +275,19 @@ mod tests {
     use super::*;
     use crate::win::SendInputInjector;
     use wingmode_core::{Injector, Motion, Point};
+
+    #[test]
+    fn injected_flags_reject_third_party_synthetic_input() {
+        assert!(!is_injected_mouse(0, 0));
+        assert!(is_injected_mouse(0, INJECTED_TAG));
+        assert!(is_injected_mouse(LLMHF_INJECTED, 0));
+        assert!(is_injected_mouse(LLMHF_LOWER_IL_INJECTED, 0));
+
+        assert!(!is_injected_key(0, 0));
+        assert!(is_injected_key(0, INJECTED_TAG));
+        assert!(is_injected_key(LLKHF_INJECTED.0, 0));
+        assert!(is_injected_key(LLKHF_LOWER_IL_INJECTED, 0));
+    }
 
     #[test]
     #[ignore = "moves the real pointer; do not touch the mouse while it runs"]

@@ -1,8 +1,7 @@
 //! Voice: speak a task instead of typing it. Parakeet runs on this computer; no audio leaves it.
 //!
-//! Click the microphone (or Ctrl M), speak, then Enter or click again. The words land in the
-//! task field for the person to read and send; voice never starts a flight by itself and can
-//! never answer a hold.
+//! Click the microphone (or Ctrl M) and speak. When `voice_send` is on, stopping sends the
+//! task straight away; otherwise the words wait in the task field. Voice can never answer a hold.
 
 use std::collections::VecDeque;
 use std::path::PathBuf;

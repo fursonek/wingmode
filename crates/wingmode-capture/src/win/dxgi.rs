@@ -10,6 +10,7 @@ use windows::Win32::Graphics::Direct3D11::{
     D3D11_MAPPED_SUBRESOURCE, D3D11_SDK_VERSION, D3D11_TEXTURE2D_DESC, D3D11_USAGE_STAGING,
     D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D,
 };
+use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT;
 use windows::Win32::Graphics::Dxgi::{
     CreateDXGIFactory1, DXGI_ERROR_ACCESS_LOST, DXGI_ERROR_NOT_FOUND, DXGI_ERROR_WAIT_TIMEOUT,
     DXGI_OUTDUPL_FRAME_INFO, DXGI_OUTDUPL_MOVE_RECT, IDXGIAdapter1, IDXGIFactory1, IDXGIOutput,
@@ -100,7 +101,7 @@ pub struct DxgiCapture {
     device: ID3D11Device,
     context: ID3D11DeviceContext,
     dup: IDXGIOutputDuplication,
-    staging: Option<(ID3D11Texture2D, u32, u32)>,
+    staging: Option<(ID3D11Texture2D, u32, u32, DXGI_FORMAT)>,
     meta: Vec<u8>,
     last: Option<Frame>,
     seq: u64,
@@ -175,7 +176,9 @@ impl DxgiCapture {
             .find(|o| o.info.name == self.info.name)
             .ok_or_else(|| Error::Capture(format!("monitor {} disappeared", self.info.name)))?;
         let fresh = Self::open(out)?;
-        let last = self.last.take();
+        let same_size =
+            self.info.bounds.w == fresh.info.bounds.w && self.info.bounds.h == fresh.info.bounds.h;
+        let last = if same_size { self.last.take() } else { None };
         let seq = self.seq;
         *self = fresh;
         self.last = last;
@@ -184,9 +187,10 @@ impl DxgiCapture {
     }
 
     fn staging(&mut self, desc: &D3D11_TEXTURE2D_DESC) -> Result<ID3D11Texture2D> {
-        if let Some((tex, w, h)) = &self.staging
+        if let Some((tex, w, h, fmt)) = &self.staging
             && *w == desc.Width
             && *h == desc.Height
+            && *fmt == desc.Format
         {
             return Ok(tex.clone());
         }
@@ -202,7 +206,7 @@ impl DxgiCapture {
         unsafe { self.device.CreateTexture2D(&sd, None, Some(&mut tex)) }
             .map_err(|e| err("CreateTexture2D (staging)", e))?;
         let tex = tex.ok_or_else(|| Error::Capture("no staging texture".into()))?;
-        self.staging = Some((tex.clone(), desc.Width, desc.Height));
+        self.staging = Some((tex.clone(), desc.Width, desc.Height, desc.Format));
         Ok(tex)
     }
 
@@ -219,6 +223,12 @@ impl DxgiCapture {
                 .map_err(|e| err("Map", e))?;
             let src = mapped.pData as *const u8;
             let pitch = mapped.RowPitch as usize;
+            if src.is_null() || pitch < row {
+                self.context.Unmap(tex, 0);
+                return Err(Error::Capture(format!(
+                    "unexpected staging pitch {pitch} for row width {row}"
+                )));
+            }
             for y in 0..h as usize {
                 std::ptr::copy_nonoverlapping(
                     src.add(y * pitch),
@@ -341,7 +351,7 @@ impl DxgiCapture {
     /// Time to read the staging texture back into memory, the dominant cost of a frame.
     /// Works on a still screen, where no new frames arrive. Needs one frame captured first.
     pub fn bench_readback(&mut self) -> Result<Duration> {
-        let (tex, w, h) = self
+        let (tex, w, h, _) = self
             .staging
             .clone()
             .ok_or_else(|| Error::Capture("capture one frame before benchmarking".into()))?;

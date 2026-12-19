@@ -105,6 +105,10 @@ mod imp {
                 Err(e) => return Err(err("read", e)),
             }
             let c = &*cred;
+            if c.CredentialBlob.is_null() || c.CredentialBlobSize == 0 {
+                CredFree(cred.cast());
+                return Ok(None);
+            }
             let bytes = std::slice::from_raw_parts(c.CredentialBlob, c.CredentialBlobSize as usize);
             let value = String::from_utf8(bytes.to_vec());
             CredFree(cred.cast());

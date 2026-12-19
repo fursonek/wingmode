@@ -112,10 +112,12 @@ impl Settings {
         if let Some(dir) = p.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
-        if let Ok(json) = serde_json::to_string_pretty(self)
-            && let Err(e) = std::fs::write(&p, json)
-        {
-            tracing::warn!("saving settings: {e}");
+        if let Ok(json) = serde_json::to_string_pretty(self) {
+            let tmp = p.with_extension("json.tmp");
+            if let Err(e) = std::fs::write(&tmp, json).and_then(|()| std::fs::rename(&tmp, &p)) {
+                let _ = std::fs::remove_file(&tmp);
+                tracing::warn!("saving settings: {e}");
+            }
         }
     }
 
