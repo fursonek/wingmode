@@ -8,6 +8,10 @@
 const MIN_SPEECH_MS: f32 = 250.0;
 /// Quiet after speech that ends the utterance.
 pub const END_SILENCE_MS: f32 = 900.0;
+/// Steady low ambient noise (e.g. laptop fan) after speech ends the utterance early.
+const NOISE_ESCAPE_MS: f32 = 750.0;
+/// Maximum RMS allowed for steady-noise escape (avoids cutting off soft speech).
+const NOISE_ESCAPE_MAX_RMS: f32 = 0.025;
 /// Nothing said for this long: give up.
 const NOTHING_MS: f32 = 8000.0;
 /// Speech must be this many times louder than the noise floor...
@@ -30,6 +34,8 @@ pub struct Endpoint {
     floor: Option<f32>,
     speech_ms: f32,
     quiet_ms: f32,
+    steady_noise_ms: f32,
+    prev_rms: f32,
     total_ms: f32,
 }
 
@@ -45,6 +51,8 @@ impl Endpoint {
             floor: None,
             speech_ms: 0.0,
             quiet_ms: 0.0,
+            steady_noise_ms: 0.0,
+            prev_rms: 0.0,
             total_ms: 0.0,
         }
     }
@@ -71,10 +79,25 @@ impl Endpoint {
         if voiced {
             self.speech_ms += ms;
             self.quiet_ms = 0.0;
+            // Track flat low-energy fan/room hum that hovers slightly above the adaptive floor.
+            let steady = rms <= NOISE_ESCAPE_MAX_RMS && (rms - self.prev_rms).abs() <= rms * 0.25;
+            if self.heard() && steady {
+                self.steady_noise_ms += ms;
+            } else {
+                self.steady_noise_ms = 0.0;
+            }
         } else {
             self.quiet_ms += ms;
+            // Once steady fan noise is already being tracked, dipping below the
+            // adaptive floor is quieter still — don't reset the escape timer.
+            if self.steady_noise_ms > 0.0 {
+                self.steady_noise_ms += ms;
+            }
         }
-        if self.heard() && self.quiet_ms >= END_SILENCE_MS {
+        self.prev_rms = rms;
+        if self.heard()
+            && (self.quiet_ms >= END_SILENCE_MS || self.steady_noise_ms >= NOISE_ESCAPE_MS)
+        {
             State::Ended
         } else if !self.heard() && self.total_ms >= NOTHING_MS {
             State::Nothing
@@ -127,5 +150,14 @@ mod tests {
         run(&mut e, 0.02, 600); // a fan
         run(&mut e, 0.12, 1000);
         assert_eq!(run(&mut e, 0.02, 1000), State::Ended);
+    }
+
+    #[test]
+    fn steady_fan_noise_after_speech_escapes_cleanly() {
+        let mut e = Endpoint::new();
+        assert_eq!(run(&mut e, 0.002, 400), State::Listening);
+        assert_eq!(run(&mut e, 0.09, 600), State::Listening);
+        // Steady low hum above the 3x floor triggers noise escape within ~750ms.
+        assert_eq!(run(&mut e, 0.015, 800), State::Ended);
     }
 }
