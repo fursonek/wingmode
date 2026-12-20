@@ -174,11 +174,29 @@ impl UiSnapshot {
 /// A source of accessibility snapshots for the foreground window.
 pub trait UiTree {
     fn snapshot(&mut self, budget: Duration) -> Result<UiSnapshot>;
+
+    /// Attempts to invoke/toggle `el` directly via accessibility patterns (e.g. UIA `Invoke`
+    /// or `Toggle`) without moving the mouse. Returns `Ok(true)` when handled natively.
+    fn try_invoke(&mut self, _el: &UiElement) -> Result<bool> {
+        Ok(false)
+    }
+
+    /// Attempts to write `text` directly into `el` via accessibility patterns (e.g. UIA
+    /// `ValuePattern::SetValue`) without synthetic keystrokes. Returns `Ok(true)` when handled.
+    fn try_set_value(&mut self, _el: &UiElement, _text: &str) -> Result<bool> {
+        Ok(false)
+    }
 }
 
 impl<T: UiTree + ?Sized> UiTree for Box<T> {
     fn snapshot(&mut self, budget: Duration) -> Result<UiSnapshot> {
         (**self).snapshot(budget)
+    }
+    fn try_invoke(&mut self, el: &UiElement) -> Result<bool> {
+        (**self).try_invoke(el)
+    }
+    fn try_set_value(&mut self, el: &UiElement, text: &str) -> Result<bool> {
+        (**self).try_set_value(el, text)
     }
 }
 

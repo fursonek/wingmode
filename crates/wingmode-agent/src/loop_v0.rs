@@ -241,7 +241,7 @@ pub trait Operator {
 }
 
 /// How often a wait checks whether the person took the controls.
-const STOP_POLL: Duration = Duration::from_millis(40);
+const STOP_POLL: Duration = Duration::from_millis(12);
 
 /// Sleeps for `d`, or less if a stop is requested. Returns `true` when stopped.
 async fn sleep_or_stop<O: Operator>(op: &mut O, d: Duration) -> bool {
@@ -709,6 +709,34 @@ impl<T: UiTree, I: Injector, O: Operator> Cockpit<'_, T, I, O> {
             },
         };
         self.op.event(FlightEvent::Act(a));
+        // Prefer direct accessibility patterns (Invoke / Toggle / ValuePattern) when targeting
+        // an element after safety authorization and TOCTOU verification; fall back cleanly to
+        // synthetic mouse/keyboard injection whenever unsupported.
+        if let Some(el) = element.as_ref()
+            && target_of(a).is_some()
+        {
+            let handled = match a {
+                Action::Click {
+                    button: wingmode_core::MouseButton::Left,
+                    count: 1,
+                    ..
+                } => self.tree.try_invoke(el).unwrap_or(false),
+                Action::Type { text, .. } if !text.contains('\n') && !text.contains('\r') => {
+                    self.tree.try_set_value(el, text).unwrap_or(false)
+                }
+                _ => false,
+            };
+            if handled {
+                seen.stale = true;
+                self.executed += 1;
+                if !permit.approved() {
+                    self.history
+                        .push(format!("{a}  # {} \"{}\" (native)", el.role, el.name));
+                }
+                self.step_lines.push(a.to_string());
+                return Ok(Flow::Next);
+            }
+        }
         let role = element.as_ref().map(|e| e.role.as_str());
         let result = execute(self.input, &permit, a, role, &pts, self.glide);
         seen.stale = true;

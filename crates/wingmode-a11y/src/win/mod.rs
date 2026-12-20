@@ -2,7 +2,7 @@
 
 use std::time::{Duration, Instant};
 
-use windows::Win32::Foundation::{HWND, RECT};
+use windows::Win32::Foundation::{HWND, POINT, RECT};
 use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx,
 };
@@ -150,6 +150,102 @@ impl UiTree for UiaTree {
         // SAFETY: read-only query.
         let hwnd = unsafe { GetForegroundWindow() };
         self.snapshot_window(hwnd.0 as isize, budget)
+    }
+
+    fn try_invoke(&mut self, el: &UiElement) -> Result<bool> {
+        if el.is_password || !el.enabled {
+            return Ok(false);
+        }
+        // Only invoke semantic click/toggle controls directly.
+        if !matches!(
+            el.role.as_str(),
+            "button" | "checkbox" | "menuitem" | "radiobutton" | "link" | "tabitem" | "splitbutton"
+        ) {
+            return Ok(false);
+        }
+        let Some(live) = self.live_element_matching(el) else {
+            return Ok(false);
+        };
+        // SAFETY: invokes UIA Toggle/Invoke pattern on a verified non-self live control.
+        unsafe {
+            if matches!(el.role.as_str(), "checkbox" | "radiobutton")
+                && let Ok(tog) =
+                    live.GetCurrentPatternAs::<IUIAutomationTogglePattern>(UIA_TogglePatternId)
+                && tog.Toggle().is_ok()
+            {
+                return Ok(true);
+            }
+            if let Ok(inv) =
+                live.GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId)
+                && inv.Invoke().is_ok()
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    fn try_set_value(&mut self, el: &UiElement, text: &str) -> Result<bool> {
+        if el.is_password || !el.enabled || !matches!(el.role.as_str(), "edit" | "combobox") {
+            return Ok(false);
+        }
+        let Some(live) = self.live_element_matching(el) else {
+            return Ok(false);
+        };
+        // SAFETY: writes text via ValuePattern only on a verified non-password edit/combobox.
+        unsafe {
+            let Ok(val) = live.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId)
+            else {
+                return Ok(false);
+            };
+            let is_ro = val
+                .CurrentIsReadOnly()
+                .map(|b| b.as_bool())
+                .unwrap_or(false);
+            if is_ro {
+                return Ok(false);
+            }
+            let bstr = BSTR::from(text);
+            Ok(val.SetValue(&bstr).is_ok())
+        }
+    }
+}
+
+impl UiaTree {
+    fn live_element_matching(&self, el: &UiElement) -> Option<IUIAutomationElement> {
+        let c = el.center();
+        // SAFETY: verifies the live element at `c` belongs to another process and matches
+        // `el`'s role, name, and non-password status before invoking any UIA pattern.
+        unsafe {
+            let live = self.auto.ElementFromPoint(POINT { x: c.x, y: c.y }).ok()?;
+            let pid = live.CurrentProcessId().ok()? as u32;
+            if pid == self.own_pid {
+                return None;
+            }
+            let is_pw = live
+                .CurrentIsPassword()
+                .map(|b| b.as_bool())
+                .unwrap_or(false);
+            if is_pw {
+                return None;
+            }
+            let cur_role = role(live.CurrentControlType().ok()?);
+            if cur_role != el.role {
+                return None;
+            }
+            let cur_name = wingmode_core::strip_format_chars(
+                &live
+                    .CurrentName()
+                    .map(|b| b.display().to_string())
+                    .unwrap_or_default(),
+            )
+            .trim()
+            .to_string();
+            if cur_name != el.name {
+                return None;
+            }
+            Some(live)
+        }
     }
 }
 
