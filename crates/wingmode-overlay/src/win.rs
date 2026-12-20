@@ -103,7 +103,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
 }
 
 /// A 32-bit top-down DIB selected into a memory DC, reused while the size stays the same.
-struct Surface {
+pub(crate) struct Surface {
     dc: HDC,
     bitmap: HBITMAP,
     old: HGDIOBJ,
@@ -162,7 +162,7 @@ impl Drop for Surface {
     }
 }
 
-fn blit_layered(
+pub(crate) fn blit_layered(
     hwnd: HWND,
     surface: &mut Option<Surface>,
     pm: &tiny_skia::Pixmap,
