@@ -39,6 +39,53 @@ pub fn fit(width: u32, height: u32, long_edge: u32) -> (u32, u32) {
     )
 }
 
+/// Returns a copy of `frame` with every desktop rectangle in `masks` painted solid dark slate
+/// so password/secret fields never leave the machine inside model screenshots.
+pub fn mask_rects<'a>(
+    frame: &'a Frame,
+    masks: &[wingmode_core::Rect],
+) -> std::borrow::Cow<'a, Frame> {
+    if masks.is_empty() {
+        return std::borrow::Cow::Borrowed(frame);
+    }
+    let ox = frame.monitor.bounds.x;
+    let oy = frame.monitor.bounds.y;
+    let fw = frame.width as i32;
+    let fh = frame.height as i32;
+    let mut clipped = Vec::new();
+    for r in masks {
+        let x0 = (r.x - ox).clamp(0, fw);
+        let y0 = (r.y - oy).clamp(0, fh);
+        let x1 = (r.x + r.w - ox).clamp(0, fw);
+        let y1 = (r.y + r.h - oy).clamp(0, fh);
+        if x1 > x0 && y1 > y0 {
+            clipped.push((x0 as usize, y0 as usize, x1 as usize, y1 as usize));
+        }
+    }
+    if clipped.is_empty() {
+        return std::borrow::Cow::Borrowed(frame);
+    }
+    let mut data = frame.data.to_vec();
+    let row = frame.width as usize * 4;
+    for (x0, y0, x1, y1) in clipped {
+        for y in y0..y1 {
+            let off = y * row;
+            for x in x0..x1 {
+                let p = off + x * 4;
+                // BGRA solid dark mask (#0c0f16).
+                data[p] = 22;
+                data[p + 1] = 15;
+                data[p + 2] = 12;
+                data[p + 3] = 255;
+            }
+        }
+    }
+    std::borrow::Cow::Owned(Frame {
+        data: std::sync::Arc::from(data),
+        ..frame.clone()
+    })
+}
+
 /// Downscales a BGRA frame so its long edge is at most `long_edge`, then JPEG-encodes it.
 pub fn encode_for_model(frame: &Frame, long_edge: u32, quality: u8) -> Result<EncodedImage> {
     let (w, h) = fit(frame.width, frame.height, long_edge);
@@ -121,6 +168,23 @@ mod tests {
             data: Arc::from(data),
             dirty: vec![],
         }
+    }
+
+    #[test]
+    fn mask_rects_redacts_target_pixels_only() {
+        let f = frame(20, 20, (100, 50));
+        let masked = mask_rects(&f, &[Rect::new(102, 52, 4, 4)]);
+        let px = |x: usize, y: usize| {
+            let off = (y * 20 + x) * 4;
+            [
+                masked.data[off],
+                masked.data[off + 1],
+                masked.data[off + 2],
+                masked.data[off + 3],
+            ]
+        };
+        assert_eq!(px(3, 3), [22, 15, 12, 255]);
+        assert_ne!(px(10, 10), [22, 15, 12, 255]);
     }
 
     #[test]

@@ -736,6 +736,11 @@ impl<T: UiTree, I: Injector, O: Operator> Cockpit<'_, T, I, O> {
                 self.step_lines.push(a.to_string());
                 return Ok(Flow::Next);
             }
+            // If ValuePattern wasn't available, ask UIA for direct keyboard focus before falling
+            // back to synthetic click + Ctrl+A so slow apps don't select the whole page.
+            if matches!(a, Action::Type { .. }) {
+                let _ = self.tree.try_focus(el);
+            }
         }
         let role = element.as_ref().map(|e| e.role.as_str());
         let result = execute(self.input, &permit, a, role, &pts, self.glide);
@@ -977,14 +982,26 @@ where
                 opts.tier.pick(&snap)
             };
             c.op.event(FlightEvent::Tier(tier));
-            let t = Instant::now();
+            let t_cap = Instant::now();
             let img = if send_image {
                 let frame = screen.latest()?;
-                Some(encode_for_model(&frame, opts.long_edge, opts.jpeg_quality)?)
+                // Mask password/secret fields on the captured pixels before JPEG encoding.
+                let pw_rects: Vec<wingmode_core::Rect> = snap
+                    .elements
+                    .iter()
+                    .filter(|e| e.is_password)
+                    .map(|e| e.bounds)
+                    .collect();
+                let safe_frame = wingmode_vision::mask_rects(&frame, &pw_rects);
+                Some(encode_for_model(
+                    safe_frame.as_ref(),
+                    opts.long_edge,
+                    opts.jpeg_quality,
+                )?)
             } else {
                 None
             };
-            let encode = t.elapsed();
+            let encode = t_cap.elapsed();
             let tree_text = send_tree.then(|| snap.compact());
 
             let prompt_history = compact_history(&c.history, MAX_HISTORY_ENTRIES);
@@ -1098,6 +1115,15 @@ where
                     "the model replied with no action lines".into()
                 })));
             }
+            tracing::info!(
+                step,
+                tier,
+                uia_ms = seen.snap.took_ms,
+                encode_ms = encode.as_millis() as u64,
+                first_line_ms = first_line.map(|d| d.as_millis() as u64),
+                model_ms = model.as_millis() as u64,
+                "step timing"
+            );
             c.op.event(FlightEvent::Planned {
                 actions: &all,
                 usage: reply_usage.unwrap_or_default(),
