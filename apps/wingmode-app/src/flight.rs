@@ -353,10 +353,16 @@ fn run_flight(
         });
         repaint();
     };
-    let mut screen = match wingmode_capture::DxgiCapture::primary() {
+    let mon_idx = wingmode_capture::foreground_monitor_index();
+    let mut screen = match wingmode_capture::open_best(mon_idx) {
         Ok(s) => s,
         Err(e) => return finish(Err(e.to_string()), false, None),
     };
+    let overlay_ref = if live { overlay.as_deref() } else { None };
+    if let Some(o) = overlay_ref {
+        let info = wingmode_core::ScreenSource::monitor(&screen);
+        o.set_monitor(info.bounds, info.scale);
+    }
     let mut input = wingmode_input::SendInputInjector::new();
     let mut tree: Box<dyn wingmode_core::UiTree> = match wingmode_a11y::UiaTree::new() {
         Ok(t) => Box::new(t),
@@ -376,7 +382,6 @@ fn run_flight(
     } else {
         None
     };
-    let overlay_ref = if live { overlay.as_deref() } else { None };
     if let Some(o) = overlay_ref {
         o.set(OverlayState::Agent { waypoint: None });
     }
