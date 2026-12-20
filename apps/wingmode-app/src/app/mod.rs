@@ -153,6 +153,7 @@ pub struct WingmodeApp {
     idle_hidden: bool,
     /// Raw action trace drawer inside the flight panel (collapsed by default).
     show_trace: bool,
+    settings_tab: settings::SettingsTab,
     key: Option<String>,
     key_input: String,
     key_note: Option<(String, bool)>,
@@ -282,6 +283,7 @@ impl WingmodeApp {
             idle_pinned: false,
             idle_hidden: false,
             show_trace: false,
+            settings_tab: settings::SettingsTab::default(),
             key,
             key_input: String::new(),
             key_note: None,
@@ -1024,6 +1026,12 @@ impl eframe::App for WingmodeApp {
             {
                 ctx.request_repaint_after(Duration::from_millis(120));
             }
+        } else if self.panel == Panel::Settings && self.hold.is_none() {
+            if let Some(a) = &self.aero {
+                a.hide();
+            }
+            self.hide_orb();
+            self.update_border();
         } else {
             if let Some(a) = &self.aero {
                 a.hide();
@@ -1073,6 +1081,24 @@ impl eframe::App for WingmodeApp {
             }
         }
 
+        if self.panel == Panel::Settings && self.hold.is_none() {
+            self.hide_orb();
+            self.settings_window(ui);
+            let w = settings::SETTINGS_WIDTH;
+            let h = settings::SETTINGS_HEIGHT;
+            if (h - self.height).abs() >= 1.0 || (w - self.width).abs() >= 1.0 {
+                self.width = w;
+                self.height = h;
+                let ppp = ctx.pixels_per_point();
+                win::resize_centered(
+                    self.hwnd,
+                    (w * ppp).round() as i32,
+                    (h * ppp).round() as i32,
+                );
+            }
+            return;
+        }
+
         ui.spacing_mut().item_spacing.y = 0.0;
         let below = self.below();
         let compact = self.compact_pill();
@@ -1103,7 +1129,7 @@ impl eframe::App for WingmodeApp {
                 ui.multiply_opacity(arrival(ui, age, arrive()));
                 match below {
                     Below::Hold => self.review_card(ui),
-                    Below::Panel(Panel::Settings) => self.settings_panel(ui),
+                    Below::Panel(Panel::Settings) => self.settings_window(ui),
                     Below::Panel(Panel::History) => self.history_panel(ui),
                     Below::Panel(Panel::Welcome) => self.welcome(ui),
                     Below::Panel(Panel::Voice) => self.voice_panel(ui),
