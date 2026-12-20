@@ -36,12 +36,19 @@ say "Done. Notepad shows hello."  tell the person something
 done                             the task is complete
 
 Rules:
+- Reply with bare action lines only: no markdown code fences, backticks, bullets, or commentary.
 - Prefer element ids (e12) when the element is in the tree: they are exact. Use @x,y only
-  when you were given a screenshot, and aim for the centre of the control.
+  when you were given a screenshot, and aim for the centre of the control. Never invent @x,y
+  coordinates when no screenshot was attached this step.
+- If the accessibility tree is empty or missing expected controls (common in browsers,
+  Electron apps, or canvas UIs), call look right away instead of guessing.
 - Element ids belong to this step's tree only. After a click opens a menu or a new window,
-  stop and wait for the next step to see the new elements.
+  or after focus / win+r launches an app, stop the batch and wait for the next view.
 - Send at most 6 lines, then stop: you will get a new view after they run. Prefer keyboard
   shortcuts when they are certain (win+r, ctrl+l, alt+f4).
+- If a history note says the screen did not change, an action was skipped, or you are
+  repeating steps, do NOT repeat the same action verbatim: try look, a keyboard shortcut,
+  focus, or a different control.
 - Start each new stage of the task with a wp line.
 - A task with several parts (open an app, then search, then write): in your first reply
   list the parts with task lines, then work through them in order and mark each done.
