@@ -169,11 +169,11 @@ fn button_sized(ui: &mut Ui, text: &str, style: ButtonStyle, height: f32) -> Res
             Stroke::NONE,
         ),
     };
-    let radius = CornerRadius::same(if height < 32.0 { 7 } else { 9 });
+    let radius = CornerRadius::same(255);
     let painter = ui.painter();
     painter.rect(rect_drawn, radius, fill, stroke, StrokeKind::Inside);
     painter.galley_with_override_text_color(rect_drawn.center() - galley.size() / 2.0, galley, ink);
-    focus_ring(ui, &resp, rect, if height < 32.0 { 7 } else { 9 });
+    focus_ring(ui, &resp, rect, 20);
     resp
 }
 
@@ -202,18 +202,18 @@ pub fn icon_button(
 
 /// Iconic circular stop control: bright disk with a dark rounded square inside.
 pub fn stop_circle(ui: &mut Ui, tip: &str) -> Response {
-    let (rect, resp) = ui.allocate_exact_size(vec2(24.0, 24.0), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(vec2(22.0, 22.0), Sense::click());
     let resp = resp
         .on_hover_text(tip)
         .on_hover_cursor(egui::CursorIcon::PointingHand);
     let h = hover_t(ui, &resp);
     let p_t = press_t(ui, &resp);
-    let r = 10.5 - p_t * 0.8 + h * 0.5;
+    let r = 9.2 - p_t * 0.7 + h * 0.5;
     let p = ui.painter();
     p.circle_filled(rect.center(), r, lerp_color(INK, Color32::WHITE, h));
-    let sq = Rect::from_center_size(rect.center(), vec2(7.0, 7.0));
+    let sq = Rect::from_center_size(rect.center(), vec2(6.2, 6.2));
     p.rect_filled(sq, CornerRadius::same(2), SURFACE_100);
-    focus_ring(ui, &resp, rect, 12);
+    focus_ring(ui, &resp, rect, 11);
     resp
 }
 
@@ -553,8 +553,6 @@ pub fn badge(ui: &mut Ui, kind: BadgeKind) {
 pub enum Pin {
     /// Behind us: an ice ring.
     Done,
-    /// In flight: volt, with a radar ping.
-    Now,
     /// Planned but not flown: a dashed ring.
     Next,
     /// Ended badly: a danger ring.
@@ -590,21 +588,6 @@ pub fn paint_pin(ui: &Ui, c: Pos2, pin: Pin) {
                     .collect();
                 p.add(Shape::line(pts, Stroke::new(1.5, LINE_STRONG)));
             }
-        }
-        Pin::Now => {
-            if !reduced() {
-                let time = ui.input(|i| i.time) as f32;
-                let ping = (time / 1.4).fract();
-                p.circle_stroke(
-                    c,
-                    5.0 + ping * 7.0,
-                    Stroke::new(1.5, alpha(VOLT, 0.7 * (1.0 - ping))),
-                );
-                ui.ctx().request_repaint();
-            }
-            p.circle_filled(c, 6.5, alpha(VOLT, 0.18));
-            p.circle_stroke(c, 5.0, Stroke::new(2.0, VOLT));
-            p.circle_filled(c, 2.2, VOLT);
         }
     }
 }
@@ -664,30 +647,6 @@ pub fn note(ui: &mut Ui, text: &str, bad: bool) {
     } else {
         INK_MUTED
     }));
-}
-
-/// One row of a detail list: a caption column, then the value.
-pub fn detail_row(ui: &mut Ui, caption: &str, value: impl FnOnce(&mut Ui)) {
-    ui.horizontal_top(|ui| {
-        let (rect, _) = ui.allocate_exact_size(vec2(84.0, 18.0), Sense::hover());
-        let g = ui.fonts_mut(|f| {
-            f.layout_job(tracked(
-                &caption.to_uppercase(),
-                mono_bold(10.5),
-                INK_MUTED,
-                1.2,
-            ))
-        });
-        ui.painter().galley(
-            Pos2::new(rect.left(), rect.center().y - g.size().y / 2.0),
-            g,
-            INK_MUTED,
-        );
-        ui.vertical(|ui| {
-            ui.set_width(ui.available_width());
-            value(ui);
-        });
-    });
 }
 
 /// A hairline across the card.
