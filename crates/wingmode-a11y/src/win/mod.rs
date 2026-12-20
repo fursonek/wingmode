@@ -175,6 +175,7 @@ impl UiaTree {
             let title = wingmode_core::strip_format_chars(&String::from_utf16_lossy(&buf[..n]));
             let mut wr = RECT::default();
             let _ = GetWindowRect(hwnd, &mut wr);
+            let win_rect = Rect::new(wr.left, wr.top, wr.right - wr.left, wr.bottom - wr.top);
             let app = wingmode_app_name(pid);
 
             if let Ok(a2) = self.auto.cast::<IUIAutomation2>() {
@@ -197,7 +198,7 @@ impl UiaTree {
                 }
                 let r = e.CachedBoundingRectangle().unwrap_or_default();
                 let bounds = Rect::new(r.left, r.top, r.right - r.left, r.bottom - r.top);
-                if bounds.w <= 1 || bounds.h <= 1 {
+                if bounds.w <= 1 || bounds.h <= 1 || !crate::center_inside(bounds, win_rect) {
                     continue;
                 }
                 let name = wingmode_core::strip_format_chars(
