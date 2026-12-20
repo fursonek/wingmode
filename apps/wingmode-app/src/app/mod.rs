@@ -241,14 +241,14 @@ impl WingmodeApp {
         let orb = OrbOverlay::start().ok();
         let aero_ctx = cc.egui_ctx.clone();
         let aero = AeroSurface::start(move || aero_ctx.request_repaint()).ok();
-        let key = Secret::Claude.get().ok().flatten();
         let mut settings = Settings::load();
         if launch.preview {
             settings.live = false;
         }
+        let key = active_secret(&settings).get().ok().flatten();
         let panel = if !settings.onboarded && launch.task.is_none() {
             Panel::Welcome
-        } else if key.is_none() && !env_key() {
+        } else if key.is_none() && settings.provider_choice().needs_key && !env_key() {
             Panel::Settings
         } else {
             Panel::None
@@ -349,7 +349,14 @@ impl WingmodeApp {
     }
 
     fn has_key(&self) -> bool {
-        self.key.is_some() || env_key()
+        !self.settings.provider_choice().needs_key || self.key.is_some() || env_key()
+    }
+
+    fn reload_key(&mut self) {
+        self.key = active_secret(&self.settings).get().ok().flatten();
+        self.key_input.clear();
+        self.key_note = None;
+        self.key_test = None;
     }
 
     fn start(&mut self, ctx: &egui::Context) {
@@ -558,7 +565,8 @@ impl WingmodeApp {
         if k.is_empty() {
             return;
         }
-        match Secret::Claude.set(&k) {
+        let secret = active_secret(&self.settings);
+        match secret.set(&k) {
             Ok(()) => {
                 self.key_note = Some((
                     format!(
@@ -578,7 +586,8 @@ impl WingmodeApp {
     fn test_key(&mut self) {
         let slot: KeyTest = Arc::new(Mutex::new(None));
         self.key_test = Some(slot.clone());
-        self.key_note = Some(("Checking the key with Claude…".into(), false));
+        let prov = self.settings.provider_choice().label;
+        self.key_note = Some((format!("Checking the key with {prov}…"), false));
         flight::test_key(self.key.clone(), &self.settings, move |r| {
             *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(r);
         });
@@ -589,11 +598,14 @@ impl WingmodeApp {
         let done = slot.lock().unwrap_or_else(|e| e.into_inner()).take();
         match done {
             Some(Ok(())) => {
-                let model = self
-                    .settings
-                    .model_choice()
-                    .map_or(self.settings.model.as_str(), |m| m.short);
-                self.key_note = Some((format!("The key works with {model}."), false));
+                let model = if self.settings.provider_choice().id == "claude" {
+                    self.settings
+                        .model_choice()
+                        .map_or(self.settings.model.as_str(), |m| m.short)
+                } else {
+                    self.settings.active_model()
+                };
+                self.key_note = Some((format!("Works with {model}."), false));
                 self.key_test = None;
             }
             Some(Err(e)) => {
@@ -605,7 +617,7 @@ impl WingmodeApp {
     }
 
     fn remove_key(&mut self) {
-        match Secret::Claude.delete() {
+        match active_secret(&self.settings).delete() {
             Ok(_) => {
                 self.key = None;
                 self.key_note =
@@ -849,8 +861,18 @@ impl WingmodeApp {
     }
 }
 
+pub fn active_secret(settings: &Settings) -> Secret {
+    if settings.provider_choice().id == "claude" {
+        Secret::Claude
+    } else {
+        Secret::OpenAi
+    }
+}
+
 pub fn env_key() -> bool {
-    wingmode_models::anthropic::env_credential() || std::env::var("WINGMODE_BASE_URL").is_ok()
+    wingmode_models::anthropic::env_credential()
+        || std::env::var("WINGMODE_BASE_URL").is_ok()
+        || std::env::var("WINGMODE_API_KEY").is_ok_and(|v| !v.trim().is_empty())
 }
 
 fn rgb(c: Color32) -> [u8; 3] {

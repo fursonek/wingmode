@@ -4,7 +4,7 @@ use eframe::egui::{self, Align, Id, Key, Layout, Ui};
 use wingmode_config::mask;
 
 use super::{Panel, WingmodeApp, env_key};
-use crate::settings::{EFFORTS, MODELS, SEES};
+use crate::settings::{EFFORTS, MODELS, PROVIDERS, SEES};
 use crate::style::*;
 use crate::tray;
 use crate::widgets::*;
@@ -36,50 +36,86 @@ impl WingmodeApp {
                 });
             });
             ui.add_space(10.0);
+            section_caption(ui, "Provider", INK_MUTED);
+            let mut p = PROVIDERS
+                .iter()
+                .position(|pr| pr.id == self.settings.provider)
+                .unwrap_or(0);
+            let plabels: Vec<&str> = PROVIDERS.iter().map(|pr| pr.seg).collect();
+            let ptips: Vec<&str> = PROVIDERS.iter().map(|pr| pr.label).collect();
+            if segmented(&mut *ui, Id::unique("provider"), &plabels, &mut p, &ptips) {
+                self.settings.provider = PROVIDERS[p].id.into();
+                self.settings.save();
+                self.reload_key();
+            }
+            ui.add_space(10.0);
             self.key_section(ui);
             ui.add_space(14.0);
             rule(ui);
             ui.add_space(12.0);
 
-            // The model and how hard it thinks.
-            ui.columns(2, |cols| {
-                section_caption(&mut cols[0], "Model", INK_MUTED);
-                let mut m = MODELS
-                    .iter()
-                    .position(|m| m.id == self.settings.model)
-                    .unwrap_or(0);
-                let segs: Vec<&str> = MODELS.iter().map(|m| m.seg).collect();
-                let tips: Vec<&str> = MODELS.iter().map(|m| m.label).collect();
-                if segmented(&mut cols[0], Id::unique("model"), &segs, &mut m, &tips) {
-                    self.settings.model = MODELS[m].id.into();
-                    self.settings.save();
-                }
-                let price = MODELS[m].price;
-                readout(
-                    &mut cols[0],
-                    &format!("${:.2} / ${:.2} per M tokens", price.0, price.1),
-                );
+            if self.settings.provider_choice().id == "claude" {
+                // The Claude model and how hard it thinks.
+                ui.columns(2, |cols| {
+                    section_caption(&mut cols[0], "Model", INK_MUTED);
+                    let mut m = MODELS
+                        .iter()
+                        .position(|m| m.id == self.settings.model)
+                        .unwrap_or(0);
+                    let segs: Vec<&str> = MODELS.iter().map(|m| m.seg).collect();
+                    let tips: Vec<&str> = MODELS.iter().map(|m| m.label).collect();
+                    if segmented(&mut cols[0], Id::unique("model"), &segs, &mut m, &tips) {
+                        self.settings.model = MODELS[m].id.into();
+                        self.settings.save();
+                    }
+                    let price = MODELS[m].price;
+                    readout(
+                        &mut cols[0],
+                        &format!("${:.2} / ${:.2} per M tokens", price.0, price.1),
+                    );
 
-                section_caption(&mut cols[1], "Effort", INK_MUTED);
-                let mut e = EFFORTS
-                    .iter()
-                    .position(|e| *e == self.settings.effort)
-                    .unwrap_or(0);
-                let labels: Vec<String> = EFFORTS.iter().map(|e| e.to_uppercase()).collect();
-                let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
-                if segmented(&mut cols[1], Id::unique("effort"), &labels, &mut e, &[]) {
-                    self.settings.effort = EFFORTS[e].into();
+                    section_caption(&mut cols[1], "Effort", INK_MUTED);
+                    let mut e = EFFORTS
+                        .iter()
+                        .position(|e| *e == self.settings.effort)
+                        .unwrap_or(0);
+                    let labels: Vec<String> = EFFORTS.iter().map(|e| e.to_uppercase()).collect();
+                    let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
+                    if segmented(&mut cols[1], Id::unique("effort"), &labels, &mut e, &[]) {
+                        self.settings.effort = EFFORTS[e].into();
+                        self.settings.save();
+                    }
+                    readout(
+                        &mut cols[1],
+                        match e {
+                            0 => "quickest, fine for most tasks",
+                            1 => "for tricky screens",
+                            _ => "for long multi-app tasks",
+                        },
+                    );
+                });
+            } else {
+                let pr = self.settings.provider_choice();
+                section_caption(ui, "Model ID", INK_MUTED);
+                let med = egui::TextEdit::singleline(&mut self.settings.custom_model)
+                    .hint_text(egui::RichText::new(pr.default_model).color(INK_MUTED))
+                    .font(mono(13.0))
+                    .desired_width(ui.available_width());
+                if field(ui, med).changed() {
                     self.settings.save();
                 }
-                readout(
-                    &mut cols[1],
-                    match e {
-                        0 => "quickest, fine for most tasks",
-                        1 => "for tricky screens",
-                        _ => "for long multi-app tasks",
-                    },
-                );
-            });
+                if pr.id == "local" {
+                    ui.add_space(8.0);
+                    section_caption(ui, "Base URL", INK_MUTED);
+                    let bed = egui::TextEdit::singleline(&mut self.settings.custom_base_url)
+                        .hint_text(egui::RichText::new(pr.base_url).color(INK_MUTED))
+                        .font(mono(13.0))
+                        .desired_width(ui.available_width());
+                    if field(ui, bed).changed() {
+                        self.settings.save();
+                    }
+                }
+            }
             ui.add_space(12.0);
 
             section_caption(ui, "What Wingmode sees", INK_MUTED);
@@ -152,9 +188,10 @@ impl WingmodeApp {
             ui.add_space(2.0);
             rule(ui);
             ui.add_space(10.0);
+            let prov_label = self.settings.provider_choice().label;
             readout(
                 ui,
-                "Screens go only to Claude. The flight log stays on this PC.",
+                &format!("Screens go only to {prov_label}. The flight log stays on this PC."),
             );
             ui.add_space(4.0);
             ui.horizontal(|ui| {
@@ -173,15 +210,16 @@ impl WingmodeApp {
         });
     }
 
-    /// The Claude key: paste, save, test, remove.
+    /// The active provider API key: paste, save, test, remove.
     pub(super) fn key_section(&mut self, ui: &mut Ui) {
-        section_caption(ui, "Claude API key", INK_MUTED);
+        let pr = self.settings.provider_choice();
+        section_caption(ui, &format!("{} API key", pr.label), INK_MUTED);
         let testing = self.key_test.is_some();
         ui.horizontal(|ui| {
             let hint = match &self.key {
                 Some(k) => format!("Stored · {} · paste to replace", mask(k)),
-                None if env_key() => "Using ANTHROPIC_API_KEY from the environment".into(),
-                None => "Paste your key from platform.claude.com".into(),
+                None if pr.id == "claude" && env_key() => "Using key from the environment".into(),
+                None => pr.key_hint.into(),
             };
             let typed = !self.key_input.trim().is_empty();
             let right = if typed {

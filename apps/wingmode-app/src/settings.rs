@@ -41,12 +41,77 @@ pub const MODELS: [ModelChoice; 3] = [
     },
 ];
 
+/// A model provider supported in the app's settings.
+pub struct ProviderChoice {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub seg: &'static str,
+    pub base_url: &'static str,
+    pub default_model: &'static str,
+    pub needs_key: bool,
+    pub key_hint: &'static str,
+}
+
+pub const PROVIDERS: [ProviderChoice; 5] = [
+    ProviderChoice {
+        id: "claude",
+        label: "Claude",
+        seg: "CLAUDE",
+        base_url: "",
+        default_model: "claude-haiku-5-5",
+        needs_key: true,
+        key_hint: "Paste your key from platform.claude.com",
+    },
+    ProviderChoice {
+        id: "openai",
+        label: "OpenAI",
+        seg: "OPENAI",
+        base_url: "https://api.openai.com/v1",
+        default_model: "gpt-4.1-mini",
+        needs_key: true,
+        key_hint: "Paste your key from platform.openai.com",
+    },
+    ProviderChoice {
+        id: "gemini",
+        label: "Gemini",
+        seg: "GEMINI",
+        base_url: "https://generativelanguage.googleapis.com/v1beta/openai",
+        default_model: "gemini-2.5-flash",
+        needs_key: true,
+        key_hint: "Paste your key from aistudio.google.com",
+    },
+    ProviderChoice {
+        id: "openrouter",
+        label: "OpenRouter",
+        seg: "OPENROUTER",
+        base_url: "https://openrouter.ai/api/v1",
+        default_model: "anthropic/claude-haiku-4.5",
+        needs_key: true,
+        key_hint: "Paste your key from openrouter.ai/keys",
+    },
+    ProviderChoice {
+        id: "local",
+        label: "Local (Ollama)",
+        seg: "LOCAL",
+        base_url: "http://localhost:11434/v1",
+        default_model: "qwen2.5vl:7b",
+        needs_key: false,
+        key_hint: "Optional for local servers (localhost)",
+    },
+];
+
 pub const EFFORTS: [&str; 3] = ["low", "medium", "high"];
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Settings {
+    /// Active provider id (`claude`, `openai`, `gemini`, `openrouter`, `local`).
+    pub provider: String,
     pub model: String,
+    /// Optional model id override for OpenAI-compatible providers.
+    pub custom_model: String,
+    /// Optional base URL override for local/custom OpenAI-compatible servers.
+    pub custom_base_url: String,
     pub effort: String,
     /// `false`: plan one step and show it, touching nothing.
     pub live: bool,
@@ -83,7 +148,10 @@ pub const SEES: [(&str, &str, &str); 3] = [
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            provider: "claude".into(),
             model: MODELS[0].id.into(),
+            custom_model: String::new(),
+            custom_base_url: String::new(),
             effort: "low".into(),
             live: false,
             max_steps: 15,
@@ -123,6 +191,33 @@ impl Settings {
 
     pub fn model_choice(&self) -> Option<&'static ModelChoice> {
         MODELS.iter().find(|m| m.id == self.model)
+    }
+
+    pub fn provider_choice(&self) -> &'static ProviderChoice {
+        PROVIDERS
+            .iter()
+            .find(|p| p.id == self.provider)
+            .unwrap_or(&PROVIDERS[0])
+    }
+
+    pub fn active_model(&self) -> &str {
+        let p = self.provider_choice();
+        if p.id == "claude" {
+            &self.model
+        } else if self.custom_model.trim().is_empty() {
+            p.default_model
+        } else {
+            self.custom_model.trim()
+        }
+    }
+
+    pub fn active_base_url(&self) -> &str {
+        let p = self.provider_choice();
+        if p.id == "local" && !self.custom_base_url.trim().is_empty() {
+            self.custom_base_url.trim()
+        } else {
+            p.base_url
+        }
     }
 }
 

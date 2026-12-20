@@ -13,7 +13,7 @@ use wingmode_agent::{
     ReviewRequest, TierPolicy, fly,
 };
 use wingmode_core::{RiskClass, Usage};
-use wingmode_models::{AnyProvider, Claude, ClaudeConfig};
+use wingmode_models::{AnyProvider, Claude, ClaudeConfig, OpenAiCompat, OpenAiCompatConfig};
 use wingmode_overlay::{Overlay, OverlayState};
 
 use crate::settings::Settings;
@@ -129,11 +129,25 @@ fn provider(cfg: &FlightConfig) -> wingmode_core::Result<AnyProvider> {
             }
         });
     }
-    let mut c = ClaudeConfig::from_env();
-    c.model = cfg.settings.model.clone();
-    c.effort = cfg.settings.effort.clone();
-    c.api_key = cfg.api_key.clone();
-    Ok(AnyProvider::Claude(Claude::new(c)?))
+    let choice = cfg.settings.provider_choice();
+    if choice.id == "claude" {
+        let mut c = ClaudeConfig::from_env();
+        c.model = cfg.settings.model.clone();
+        c.effort = cfg.settings.effort.clone();
+        c.api_key = cfg.api_key.clone();
+        return Ok(AnyProvider::Claude(Claude::new(c)?));
+    }
+    let api_key = cfg
+        .api_key
+        .clone()
+        .or_else(|| wingmode_config::Secret::OpenAi.get().ok().flatten());
+    let oc = OpenAiCompatConfig {
+        base_url: cfg.settings.active_base_url().to_string(),
+        api_key,
+        model: cfg.settings.active_model().to_string(),
+        timeout: Duration::from_secs(45),
+    };
+    Ok(AnyProvider::OpenAiCompat(OpenAiCompat::new(oc)?))
 }
 
 struct AppOperator<'a> {
@@ -426,22 +440,47 @@ pub fn test_key(
     settings: &Settings,
     done: impl FnOnce(Result<(), String>) + Send + 'static,
 ) {
-    let model = settings.model.clone();
+    let provider_id = settings.provider_choice().id;
+    let model = settings.active_model().to_string();
+    let base_url = settings.active_base_url().to_string();
     std::thread::spawn(move || {
         let result = (|| {
             let rt = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()
                 .map_err(|e| e.to_string())?;
-            let mut c = ClaudeConfig::from_env();
-            c.model = model;
-            c.api_key = key;
-            c.timeout = Duration::from_secs(15);
-            let claude = Claude::new(c).map_err(|e| e.to_string())?;
-            rt.block_on(claude.test_key()).map_err(|e| match e {
-                wingmode_core::Error::Model(m) => m,
-                e => e.to_string(),
-            })
+            if provider_id == "claude" {
+                let mut c = ClaudeConfig::from_env();
+                c.model = model;
+                c.api_key = key;
+                c.timeout = Duration::from_secs(15);
+                let claude = Claude::new(c).map_err(|e| e.to_string())?;
+                rt.block_on(claude.test_key()).map_err(|e| match e {
+                    wingmode_core::Error::Model(m) => m,
+                    e => e.to_string(),
+                })
+            } else {
+                use wingmode_core::{PlanRequest, Provider};
+                let oc = OpenAiCompatConfig {
+                    base_url,
+                    api_key: key,
+                    model,
+                    timeout: Duration::from_secs(15),
+                };
+                let client = OpenAiCompat::new(oc).map_err(|e| e.to_string())?;
+                let req = PlanRequest {
+                    system: "Reply with: done".into(),
+                    user: "ping".into(),
+                    image_jpeg: None,
+                    max_tokens: 16,
+                };
+                rt.block_on(client.plan(&req))
+                    .map(|_| ())
+                    .map_err(|e| match e {
+                        wingmode_core::Error::Model(m) => m,
+                        e => e.to_string(),
+                    })
+            }
         })();
         done(result);
     });
