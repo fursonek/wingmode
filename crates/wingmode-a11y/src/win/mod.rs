@@ -156,30 +156,95 @@ impl UiTree for UiaTree {
         if el.is_password || !el.enabled {
             return Ok(false);
         }
-        // Only invoke semantic click/toggle controls directly.
-        if !matches!(
-            el.role.as_str(),
-            "button" | "checkbox" | "menuitem" | "radiobutton" | "link" | "tabitem" | "splitbutton"
-        ) {
-            return Ok(false);
-        }
         let Some(live) = self.live_element_matching(el) else {
             return Ok(false);
         };
-        // SAFETY: invokes UIA Toggle/Invoke pattern on a verified non-self live control.
+        // SAFETY: invokes semantic UIA patterns only on a verified non-self, non-password control.
         unsafe {
-            if matches!(el.role.as_str(), "checkbox" | "radiobutton")
-                && let Ok(tog) =
-                    live.GetCurrentPatternAs::<IUIAutomationTogglePattern>(UIA_TogglePatternId)
-                && tog.Toggle().is_ok()
-            {
-                return Ok(true);
-            }
-            if let Ok(inv) =
-                live.GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId)
-                && inv.Invoke().is_ok()
-            {
-                return Ok(true);
+            match el.role.as_str() {
+                "checkbox" => {
+                    if let Ok(tog) =
+                        live.GetCurrentPatternAs::<IUIAutomationTogglePattern>(UIA_TogglePatternId)
+                        && tog.Toggle().is_ok()
+                    {
+                        return Ok(true);
+                    }
+                }
+                "radiobutton" => {
+                    if let Ok(sel) = live.GetCurrentPatternAs::<IUIAutomationSelectionItemPattern>(
+                        UIA_SelectionItemPatternId,
+                    ) && sel.Select().is_ok()
+                    {
+                        return Ok(true);
+                    }
+                    if let Ok(tog) =
+                        live.GetCurrentPatternAs::<IUIAutomationTogglePattern>(UIA_TogglePatternId)
+                        && tog.Toggle().is_ok()
+                    {
+                        return Ok(true);
+                    }
+                }
+                "tabitem" | "listitem" | "treeitem" | "dataitem" => {
+                    if let Ok(sel) = live.GetCurrentPatternAs::<IUIAutomationSelectionItemPattern>(
+                        UIA_SelectionItemPatternId,
+                    ) && sel.Select().is_ok()
+                    {
+                        return Ok(true);
+                    }
+                    if let Ok(inv) =
+                        live.GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId)
+                        && inv.Invoke().is_ok()
+                    {
+                        return Ok(true);
+                    }
+                }
+                "combobox" => {
+                    if let Ok(ec) = live.GetCurrentPatternAs::<IUIAutomationExpandCollapsePattern>(
+                        UIA_ExpandCollapsePatternId,
+                    ) {
+                        let st = ec.CurrentExpandCollapseState().unwrap_or_default();
+                        let ok = if st == ExpandCollapseState_Collapsed {
+                            ec.Expand().is_ok()
+                        } else if st == ExpandCollapseState_Expanded {
+                            ec.Collapse().is_ok()
+                        } else {
+                            false
+                        };
+                        if ok {
+                            return Ok(true);
+                        }
+                    }
+                }
+                "button" | "menuitem" | "link" | "splitbutton" => {
+                    if let Ok(inv) =
+                        live.GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId)
+                        && inv.Invoke().is_ok()
+                    {
+                        return Ok(true);
+                    }
+                    if let Ok(tog) =
+                        live.GetCurrentPatternAs::<IUIAutomationTogglePattern>(UIA_TogglePatternId)
+                        && tog.Toggle().is_ok()
+                    {
+                        return Ok(true);
+                    }
+                    if let Ok(ec) = live.GetCurrentPatternAs::<IUIAutomationExpandCollapsePattern>(
+                        UIA_ExpandCollapsePatternId,
+                    ) {
+                        let st = ec.CurrentExpandCollapseState().unwrap_or_default();
+                        let ok = if st == ExpandCollapseState_Collapsed {
+                            ec.Expand().is_ok()
+                        } else if st == ExpandCollapseState_Expanded {
+                            ec.Collapse().is_ok()
+                        } else {
+                            false
+                        };
+                        if ok {
+                            return Ok(true);
+                        }
+                    }
+                }
+                _ => {}
             }
         }
         Ok(false)
@@ -208,6 +273,17 @@ impl UiTree for UiaTree {
             let bstr = BSTR::from(text);
             Ok(val.SetValue(&bstr).is_ok())
         }
+    }
+
+    fn try_focus(&mut self, el: &UiElement) -> Result<bool> {
+        if el.is_password || !el.enabled {
+            return Ok(false);
+        }
+        let Some(live) = self.live_element_matching(el) else {
+            return Ok(false);
+        };
+        // SAFETY: sets keyboard focus on a verified non-self, non-password live control.
+        unsafe { Ok(live.SetFocus().is_ok()) }
     }
 }
 

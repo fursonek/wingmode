@@ -186,6 +186,12 @@ pub trait UiTree {
     fn try_set_value(&mut self, _el: &UiElement, _text: &str) -> Result<bool> {
         Ok(false)
     }
+
+    /// Attempts to give keyboard focus to `el` directly through the accessibility API before
+    /// falling back to synthetic keystrokes. Returns `Ok(true)` when focused natively.
+    fn try_focus(&mut self, _el: &UiElement) -> Result<bool> {
+        Ok(false)
+    }
 }
 
 impl<T: UiTree + ?Sized> UiTree for Box<T> {
@@ -197,6 +203,9 @@ impl<T: UiTree + ?Sized> UiTree for Box<T> {
     }
     fn try_set_value(&mut self, el: &UiElement, text: &str) -> Result<bool> {
         (**self).try_set_value(el, text)
+    }
+    fn try_focus(&mut self, el: &UiElement) -> Result<bool> {
+        (**self).try_focus(el)
     }
 }
 
