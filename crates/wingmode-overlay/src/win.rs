@@ -162,20 +162,24 @@ impl Drop for Surface {
     }
 }
 
-pub(crate) fn blit_layered(
+/// Copies `pm` into `surface` and commits it via `UpdateLayeredWindow`.
+/// Returns `true` if the window is still hidden and the caller should call
+/// `ShowWindow(hwnd, SW_SHOWNOACTIVATE)` (kept separate so callers holding a
+/// `RefCell` borrow never re-enter `wndproc` during `ShowWindow`).
+pub(crate) fn blit_layered_no_show(
     hwnd: HWND,
     surface: &mut Option<Surface>,
     pm: &tiny_skia::Pixmap,
     x: i32,
     y: i32,
     visible: &mut bool,
-) {
+) -> bool {
     let (w, h) = (pm.width(), pm.height());
     if surface.as_ref().is_none_or(|s| s.w != w || s.h != h) {
         *surface = Surface::new(w, h);
     }
     let Some(s) = surface.as_ref() else {
-        return;
+        return false;
     };
     // SAFETY: the DIB holds w*h*4 bytes; tiny-skia's premultiplied RGBA becomes the
     // premultiplied BGRA that UpdateLayeredWindow expects.
@@ -218,8 +222,25 @@ pub(crate) fn blit_layered(
             tracing::warn!("UpdateLayeredWindow: {e}");
         }
         if !*visible {
-            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
             *visible = true;
+            return true;
+        }
+    }
+    false
+}
+
+pub(crate) fn blit_layered(
+    hwnd: HWND,
+    surface: &mut Option<Surface>,
+    pm: &tiny_skia::Pixmap,
+    x: i32,
+    y: i32,
+    visible: &mut bool,
+) {
+    if blit_layered_no_show(hwnd, surface, pm, x, y, visible) {
+        // SAFETY: shows our own layered window without activating it.
+        unsafe {
+            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         }
     }
 }

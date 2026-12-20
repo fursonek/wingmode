@@ -5,6 +5,7 @@
 //! and the sculpted 7-lobe glass rosette directly into a premultiplied RGBA `Pixmap`.
 
 use std::f32::consts::{FRAC_PI_2, TAU};
+use std::sync::LazyLock;
 
 use ab_glyph::{Font, FontRef, PxScale, ScaleFont, point};
 use tiny_skia::{
@@ -76,7 +77,7 @@ pub struct AeroBead {
     pub kind: BeadKind,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct AeroHold {
     pub question: String,
     pub subtitle: String,
@@ -88,7 +89,7 @@ pub struct AeroHold {
     pub countdown_frac: f32,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum AeroView {
     Idle {
         /// `0.0` = orb only, `1.0` = Ask Wingmode pill fully revealed.
@@ -218,12 +219,12 @@ fn radial_glow(pm: &mut Pixmap, cx: f32, cy: f32, r: f32, c: Rgb, peak_alpha: f3
 /// Silky smooth Gaussian-like multi-pass drop shadow (zero visible banding even on white).
 #[allow(clippy::too_many_arguments)]
 fn drop_shadow(pm: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, r: f32, s: f32, strength: f32) {
-    const STEPS: usize = 18;
+    const STEPS: usize = 8;
     for i in (0..STEPS).rev() {
         let t = i as f32 / (STEPS - 1) as f32;
         let sp = (1.0 + t * 18.0) * s;
         let dy = (1.5 + t * 10.5) * s;
-        let a = (1.0 - t).powi(2) * 0.036 * strength;
+        let a = (1.0 - t).powi(2) * 0.072 * strength;
         if let Some(path) = rounded_rect(
             x - sp,
             y - sp * 0.35 + dy,
@@ -545,28 +546,37 @@ fn draw_rosette(
     );
 }
 
+static FONT_SANS_REGULAR: LazyLock<FontRef<'static>> =
+    LazyLock::new(|| FontRef::try_from_slice(fonts::SANS_REGULAR).expect("bundled font parses"));
+static FONT_SANS_SEMIBOLD: LazyLock<FontRef<'static>> =
+    LazyLock::new(|| FontRef::try_from_slice(fonts::SANS_SEMIBOLD).expect("bundled font parses"));
+static FONT_MONO_REGULAR: LazyLock<FontRef<'static>> =
+    LazyLock::new(|| FontRef::try_from_slice(fonts::MONO_REGULAR).expect("bundled font parses"));
+static FONT_MONO_SEMIBOLD: LazyLock<FontRef<'static>> =
+    LazyLock::new(|| FontRef::try_from_slice(fonts::MONO_SEMIBOLD).expect("bundled font parses"));
+
 struct Txt<'f> {
-    font: FontRef<'f>,
+    font: &'f FontRef<'static>,
     px: f32,
     tracking: f32,
 }
 
 impl<'f> Txt<'f> {
     fn sans(px: f32) -> Self {
-        Self::new(fonts::SANS_REGULAR, px, 0.0)
+        Self::new(&FONT_SANS_REGULAR, px, 0.0)
     }
     fn bold(px: f32) -> Self {
-        Self::new(fonts::SANS_SEMIBOLD, px, 0.0)
+        Self::new(&FONT_SANS_SEMIBOLD, px, 0.0)
     }
     fn mono(px: f32) -> Self {
-        Self::new(fonts::MONO_REGULAR, px, 0.0)
+        Self::new(&FONT_MONO_REGULAR, px, 0.0)
     }
     fn mono_bold(px: f32) -> Self {
-        Self::new(fonts::MONO_SEMIBOLD, px, 0.05)
+        Self::new(&FONT_MONO_SEMIBOLD, px, 0.05)
     }
-    fn new(bytes: &'f [u8], px: f32, tracking_em: f32) -> Self {
+    fn new(font: &'f FontRef<'static>, px: f32, tracking_em: f32) -> Self {
         Self {
-            font: FontRef::try_from_slice(bytes).expect("bundled font parses"),
+            font,
             px,
             tracking: tracking_em * px,
         }

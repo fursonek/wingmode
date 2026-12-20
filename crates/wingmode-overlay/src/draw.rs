@@ -692,8 +692,8 @@ pub fn render(state: &OverlayState, w: u32, h: u32, scale: f32, dot_on: bool) ->
     let mut pm = Pixmap::new(w.max(1), h.max(1))?;
     let s = scale.max(0.5);
     let cx = w as f32 / 2.0;
-    let orb_cy = 34.0 * s;
-    let capsule_y = 53.0 * s;
+    let orb_cy = 67.0 * s;
+    let capsule_y = 86.0 * s;
     match state {
         OverlayState::Hidden => {}
         OverlayState::Agent { waypoint } => {
@@ -782,8 +782,8 @@ mod tests {
         // The middle of the screen stays fully transparent: the desktop shows through.
         assert_eq!(px(&pm, 400, 400)[3], 0);
         // The emblem orb + pill are drawn at the top centre.
-        assert!(px(&pm, 400, 34)[3] > 200);
-        assert!(px(&pm, 400, 66)[3] > 200);
+        assert!(px(&pm, 400, 67)[3] > 200);
+        assert!(px(&pm, 400, 100)[3] > 200);
     }
 
     #[test]

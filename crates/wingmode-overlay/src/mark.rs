@@ -31,6 +31,11 @@ fn paint(c: Rgb, blend: BlendMode) -> Paint<'static> {
 /// Draws the mark into `pm`, scaled so the 100-unit grid spans `size` pixels at `(x, y)`.
 /// The gap around the wingman is knocked out to transparent.
 pub fn draw_mark(pm: &mut Pixmap, x: f32, y: f32, size: f32, lead: Rgb, wing: Rgb) {
+    let pad = (size * 0.08).max(2.0).ceil();
+    let scratch_w = (size + pad * 2.0).ceil().max(4.0) as u32;
+    let ox = x.floor() - pad;
+    let oy = y.floor() - pad;
+    let local_t = Transform::from_scale(size / 100.0, size / 100.0).post_translate(x - ox, y - oy);
     let t = Transform::from_scale(size / 100.0, size / 100.0).post_translate(x, y);
     let lead_path = dart(&LEAD);
     let wing_path = dart(&WING);
@@ -40,39 +45,39 @@ pub fn draw_mark(pm: &mut Pixmap, x: f32, y: f32, size: f32, lead: Rgb, wing: Rg
         ..Stroke::default()
     };
     // Lead dart, then the knockout gap (a 10-unit round stroke around the wingman), then the
-    // wingman, as in the SVG mask.
-    let mut lead_pm = Pixmap::new(pm.width(), pm.height()).expect("pixmap");
+    // wingman, as in the SVG mask. Render into a tight scratch pixmap instead of a full canvas.
+    let mut lead_pm = Pixmap::new(scratch_w, scratch_w).expect("pixmap");
     lead_pm.fill_path(
         &lead_path,
         &paint(lead, BlendMode::SourceOver),
         FillRule::Winding,
-        t,
+        local_t,
         None,
     );
     lead_pm.stroke_path(
         &lead_path,
         &paint(lead, BlendMode::SourceOver),
         &join(2.0),
-        t,
+        local_t,
         None,
     );
     lead_pm.fill_path(
         &wing_path,
         &paint(lead, BlendMode::Clear),
         FillRule::Winding,
-        t,
+        local_t,
         None,
     );
     lead_pm.stroke_path(
         &wing_path,
         &paint(lead, BlendMode::Clear),
         &join(10.0),
-        t,
+        local_t,
         None,
     );
     pm.draw_pixmap(
-        0,
-        0,
+        ox as i32,
+        oy as i32,
         lead_pm.as_ref(),
         &tiny_skia::PixmapPaint::default(),
         Transform::identity(),

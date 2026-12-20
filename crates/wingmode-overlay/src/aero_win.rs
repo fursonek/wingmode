@@ -23,7 +23,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetCursorPos, GetMessageW,
     HWND_TOPMOST, IDC_ARROW, IDC_HAND, IDC_IBEAM, KillTimer, LoadCursorW, MSG, PostThreadMessageW,
-    RegisterClassW, SW_HIDE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetCursor,
+    RegisterClassW, SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetCursor,
     SetForegroundWindow, SetTimer, SetWindowDisplayAffinity, SetWindowPos, ShowWindow,
     TranslateMessage, WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WM_APP, WM_CHAR, WM_KEYDOWN, WM_KILLFOCUS,
     WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_QUIT, WM_SETCURSOR, WM_SETFOCUS, WM_TIMER, WNDCLASSW,
@@ -33,7 +33,7 @@ use windows::core::w;
 use wingmode_core::{Error, Result};
 
 use crate::aero::{AeroHit, AeroSnapshot, AeroView, HitTarget, render_aero};
-use crate::win::{Surface, blit_layered};
+use crate::win::{Surface, blit_layered_no_show};
 
 const WM_WAKE: u32 = WM_APP + 10;
 const WM_MOUSELEAVE: u32 = 0x02A3;
@@ -56,7 +56,7 @@ pub enum AeroEvent {
     HoverState(bool),
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct AeroState {
     pub view: AeroView,
     /// Physical screen X of the rosette center.
@@ -147,6 +147,74 @@ impl Drop for AeroSurface {
     }
 }
 
+/// Side effects collected while holding `INNER`, executed strictly after releasing the borrow
+/// so synchronous Win32 messages (`WM_SETFOCUS`, `WM_KILLFOCUS`, etc.) can never re-enter
+/// a borrowed `RefCell` and panic.
+#[derive(Default)]
+struct Post {
+    events: Vec<AeroEvent>,
+    show_noactivate: bool,
+    hide: bool,
+    bump_topmost: bool,
+    focus: bool,
+}
+
+impl Post {
+    fn is_empty(&self) -> bool {
+        self.events.is_empty()
+            && !self.show_noactivate
+            && !self.hide
+            && !self.bump_topmost
+            && !self.focus
+    }
+}
+
+fn run_post(
+    hwnd: HWND,
+    ev_tx: &Sender<AeroEvent>,
+    notify: &Arc<dyn Fn() + Send + Sync>,
+    post: Post,
+) {
+    if post.hide {
+        // SAFETY: hides our own window without holding INNER's RefCell borrow.
+        unsafe {
+            let _ = ShowWindow(hwnd, SW_HIDE);
+        }
+    }
+    if post.show_noactivate {
+        // SAFETY: shows our own layered window without activating it.
+        unsafe {
+            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        }
+    }
+    if post.bump_topmost {
+        // SAFETY: keep our floating Aero Liquid window above regular topmost windows.
+        unsafe {
+            let _ = SetWindowPos(
+                hwnd,
+                Some(HWND_TOPMOST),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            );
+        }
+    }
+    if post.focus {
+        // SAFETY: focus our window when the person clicked it or pressed the global shortcut.
+        unsafe {
+            let _ = SetForegroundWindow(hwnd);
+        }
+    }
+    if !post.events.is_empty() {
+        for ev in post.events {
+            let _ = ev_tx.send(ev);
+        }
+        (notify)();
+    }
+}
+
 struct Inner {
     hwnd: HWND,
     ev_tx: Sender<AeroEvent>,
@@ -167,6 +235,7 @@ struct Inner {
     phase: f32,
     started: Instant,
     last_tick: Instant,
+    last_render: Instant,
 }
 
 thread_local! {
@@ -174,9 +243,8 @@ thread_local! {
 }
 
 impl Inner {
-    fn emit(&self, ev: AeroEvent) {
-        let _ = self.ev_tx.send(ev);
-        (self.notify)();
+    fn channel(&self) -> (Sender<AeroEvent>, Arc<dyn Fn() + Send + Sync>) {
+        (self.ev_tx.clone(), Arc::clone(&self.notify))
     }
 
     fn hit_at(&self, lx: f32, ly: f32) -> (Option<AeroHit>, bool) {
@@ -196,7 +264,7 @@ impl Inner {
         (best.or(orb.then_some(AeroHit::Orb)), orb)
     }
 
-    fn update_hover_from_cursor(&mut self) -> bool {
+    fn update_hover_from_cursor(&mut self, post: &mut Post) -> bool {
         let Some(st) = &self.state else {
             return false;
         };
@@ -238,7 +306,7 @@ impl Inner {
                 || self.hover_until.is_some_and(|t| Instant::now() < t);
             if want_open != self.last_hover_sent {
                 self.last_hover_sent = want_open;
-                self.emit(AeroEvent::HoverState(want_open));
+                post.events.push(AeroEvent::HoverState(want_open));
             }
             let target = if let Some(f) = st.force_reveal {
                 f.clamp(0.0, 1.0)
@@ -266,14 +334,11 @@ impl Inner {
         changed
     }
 
-    fn render_now(&mut self, bump_topmost: bool) {
+    fn render_now(&mut self, bump_topmost: bool, post: &mut Post) {
         let Some(st) = self.state.clone() else {
             if self.visible {
-                // SAFETY: hides our own window.
-                unsafe {
-                    let _ = ShowWindow(self.hwnd, SW_HIDE);
-                }
                 self.visible = false;
+                post.hide = true;
             }
             return;
         };
@@ -308,28 +373,20 @@ impl Inner {
         self.win_x = x;
         self.win_y = y;
         self.hits = frame.hits;
+        self.last_render = Instant::now();
         let was_hidden = !self.visible;
-        blit_layered(
+        if blit_layered_no_show(
             self.hwnd,
             &mut self.surface,
             &frame.pixmap,
             x,
             y,
             &mut self.visible,
-        );
+        ) {
+            post.show_noactivate = true;
+        }
         if bump_topmost || was_hidden {
-            // SAFETY: keep our floating Aero Liquid window above regular topmost windows.
-            unsafe {
-                let _ = SetWindowPos(
-                    self.hwnd,
-                    Some(HWND_TOPMOST),
-                    0,
-                    0,
-                    0,
-                    0,
-                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
-                );
-            }
+            post.bump_topmost = true;
         }
     }
 }
@@ -389,7 +446,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
     match msg {
         WM_SETCURSOR => {
             let cursor_id = INNER.with(|cell| {
-                let b = cell.borrow();
+                let Ok(b) = cell.try_borrow() else {
+                    return None;
+                };
                 match b.as_ref().and_then(|s| s.hovered) {
                     Some(AeroHit::Input) => Some(IDC_IBEAM),
                     Some(AeroHit::Orb) => {
@@ -417,79 +476,115 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             }
         }
         WM_MOUSEMOVE => {
-            INNER.with(|cell| {
-                if let Some(inner) = cell.borrow_mut().as_mut() {
-                    if !inner.tracking_leave {
-                        let mut tme = TRACKMOUSEEVENT {
-                            cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
-                            dwFlags: TME_LEAVE,
-                            hwndTrack: hwnd,
-                            dwHoverTime: 0,
-                        };
-                        // SAFETY: requests WM_MOUSELEAVE on our own window.
-                        unsafe {
-                            let _ = TrackMouseEvent(&mut tme);
-                        }
-                        inner.tracking_leave = true;
+            let out = INNER.with(|cell| {
+                let Ok(mut b) = cell.try_borrow_mut() else {
+                    return None;
+                };
+                let inner = b.as_mut()?;
+                let mut post = Post::default();
+                if !inner.tracking_leave {
+                    let mut tme = TRACKMOUSEEVENT {
+                        cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+                        dwFlags: TME_LEAVE,
+                        hwndTrack: hwnd,
+                        dwHoverTime: 0,
+                    };
+                    // SAFETY: requests WM_MOUSELEAVE on our own window.
+                    unsafe {
+                        let _ = TrackMouseEvent(&mut tme);
                     }
-                    if inner.update_hover_from_cursor() {
-                        inner.render_now(false);
-                    }
+                    inner.tracking_leave = true;
                 }
+                let prev_hover = (inner.hovered, inner.orb_hovered);
+                let changed = inner.update_hover_from_cursor(&mut post);
+                let hover_target_changed = (inner.hovered, inner.orb_hovered) != prev_hover;
+                if hover_target_changed
+                    || (changed && inner.last_render.elapsed() >= Duration::from_millis(30))
+                {
+                    inner.render_now(false, &mut post);
+                }
+                (!post.is_empty()).then(|| (inner.channel(), post))
             });
+            if let Some(((ev_tx, notify), post)) = out {
+                run_post(hwnd, &ev_tx, &notify, post);
+            }
             return LRESULT(0);
         }
         WM_MOUSELEAVE => {
-            INNER.with(|cell| {
-                if let Some(inner) = cell.borrow_mut().as_mut() {
-                    inner.tracking_leave = false;
-                    if inner.update_hover_from_cursor() {
-                        inner.render_now(false);
-                    }
+            let out = INNER.with(|cell| {
+                let Ok(mut b) = cell.try_borrow_mut() else {
+                    return None;
+                };
+                let inner = b.as_mut()?;
+                let mut post = Post::default();
+                inner.tracking_leave = false;
+                if inner.update_hover_from_cursor(&mut post) {
+                    inner.render_now(false, &mut post);
                 }
+                (!post.is_empty()).then(|| (inner.channel(), post))
             });
+            if let Some(((ev_tx, notify), post)) = out {
+                run_post(hwnd, &ev_tx, &notify, post);
+            }
             return LRESULT(0);
         }
         WM_LBUTTONDOWN => {
             let x = (lp.0 & 0xFFFF) as i16 as f32;
             let y = ((lp.0 >> 16) & 0xFFFF) as i16 as f32;
-            INNER.with(|cell| {
-                if let Some(inner) = cell.borrow_mut().as_mut() {
-                    let s = inner.state.as_ref().map_or(1.0, |st| st.scale.max(0.5));
-                    let (hit, _) = inner.hit_at(x / s, y / s);
-                    if let Some(h) = hit {
-                        if matches!(h, AeroHit::Input | AeroHit::Orb) {
-                            // SAFETY: focus our window when the person clicks to type.
-                            unsafe {
-                                let _ = SetForegroundWindow(hwnd);
-                            }
-                            inner.focused = true;
-                            inner.render_now(true);
-                        }
-                        inner.emit(AeroEvent::Click(h));
-                    }
+            let out = INNER.with(|cell| {
+                let Ok(mut b) = cell.try_borrow_mut() else {
+                    return None;
+                };
+                let inner = b.as_mut()?;
+                let s = inner.state.as_ref().map_or(1.0, |st| st.scale.max(0.5));
+                let (hit, _) = inner.hit_at(x / s, y / s);
+                let h = hit?;
+                let mut post = Post::default();
+                if matches!(h, AeroHit::Input | AeroHit::Orb) {
+                    inner.focused = true;
+                    inner.render_now(true, &mut post);
+                    post.focus = true;
                 }
+                post.events.push(AeroEvent::Click(h));
+                Some((inner.channel(), post))
             });
+            if let Some(((ev_tx, notify), post)) = out {
+                run_post(hwnd, &ev_tx, &notify, post);
+            }
             return LRESULT(0);
         }
         WM_SETFOCUS => {
-            INNER.with(|cell| {
-                if let Some(inner) = cell.borrow_mut().as_mut() {
-                    inner.focused = true;
-                    inner.emit(AeroEvent::FocusChanged(true));
-                    inner.render_now(false);
-                }
+            let out = INNER.with(|cell| {
+                let Ok(mut b) = cell.try_borrow_mut() else {
+                    return None;
+                };
+                let inner = b.as_mut()?;
+                let mut post = Post::default();
+                inner.focused = true;
+                post.events.push(AeroEvent::FocusChanged(true));
+                inner.render_now(false, &mut post);
+                Some((inner.channel(), post))
             });
+            if let Some(((ev_tx, notify), post)) = out {
+                run_post(hwnd, &ev_tx, &notify, post);
+            }
             return LRESULT(0);
         }
         WM_KILLFOCUS => {
-            INNER.with(|cell| {
-                if let Some(inner) = cell.borrow_mut().as_mut() {
-                    inner.focused = false;
-                    inner.emit(AeroEvent::FocusChanged(false));
-                    inner.render_now(false);
-                }
+            let out = INNER.with(|cell| {
+                let Ok(mut b) = cell.try_borrow_mut() else {
+                    return None;
+                };
+                let inner = b.as_mut()?;
+                let mut post = Post::default();
+                inner.focused = false;
+                post.events.push(AeroEvent::FocusChanged(false));
+                inner.render_now(false, &mut post);
+                Some((inner.channel(), post))
             });
+            if let Some(((ev_tx, notify), post)) = out {
+                run_post(hwnd, &ev_tx, &notify, post);
+            }
             return LRESULT(0);
         }
         WM_KEYDOWN => {
@@ -513,11 +608,15 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 None
             };
             if let Some(e) = ev {
-                INNER.with(|cell| {
-                    if let Some(inner) = cell.borrow().as_ref() {
-                        inner.emit(e);
-                    }
+                let ch = INNER.with(|cell| {
+                    cell.try_borrow()
+                        .ok()
+                        .and_then(|b| Some(b.as_ref()?.channel()))
                 });
+                if let Some((ev_tx, notify)) = ch {
+                    let _ = ev_tx.send(e);
+                    (notify)();
+                }
                 return LRESULT(0);
             }
         }
@@ -527,11 +626,15 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 && !ch.is_control()
                 && !ctrl_down()
             {
-                INNER.with(|cell| {
-                    if let Some(inner) = cell.borrow().as_ref() {
-                        inner.emit(AeroEvent::Char(ch));
-                    }
+                let chan = INNER.with(|cell| {
+                    cell.try_borrow()
+                        .ok()
+                        .and_then(|b| Some(b.as_ref()?.channel()))
                 });
+                if let Some((ev_tx, notify)) = chan {
+                    let _ = ev_tx.send(AeroEvent::Char(ch));
+                    (notify)();
+                }
                 return LRESULT(0);
             }
         }
@@ -611,6 +714,7 @@ fn run_aero(
                 phase: 0.0,
                 started: Instant::now(),
                 last_tick: Instant::now(),
+                last_render: Instant::now(),
             });
         });
         SetTimer(Some(hwnd), TIMER_ANIM, 33, None);
@@ -627,68 +731,97 @@ fn run_aero(
                         other => last_cmd = Some(other),
                     }
                 }
-                INNER.with(|cell| {
-                    if let Some(inner) = cell.borrow_mut().as_mut() {
-                        if let Some(cmd) = last_cmd {
-                            match cmd {
-                                Cmd::Hide => {
-                                    inner.state = None;
-                                    inner.hovered = None;
-                                    inner.orb_hovered = false;
-                                    if inner.visible {
-                                        let _ = ShowWindow(hwnd, SW_HIDE);
-                                        inner.visible = false;
-                                    }
+                let out = INNER.with(|cell| {
+                    let Ok(mut b) = cell.try_borrow_mut() else {
+                        return None;
+                    };
+                    let inner = b.as_mut()?;
+                    let mut post = Post::default();
+                    if let Some(cmd) = last_cmd {
+                        match cmd {
+                            Cmd::Hide => {
+                                inner.state = None;
+                                inner.hovered = None;
+                                inner.orb_hovered = false;
+                                if inner.visible {
+                                    inner.visible = false;
+                                    post.hide = true;
                                 }
-                                Cmd::Show(st) => {
-                                    if let Some(f) = st.force_reveal {
-                                        inner.reveal = f.clamp(0.0, 1.0);
-                                    } else if st.pinned {
-                                        inner.reveal = 1.0;
-                                    }
-                                    let prev_variant = inner
-                                        .state
-                                        .as_ref()
-                                        .map(|s| std::mem::discriminant(&s.view));
-                                    let bump =
-                                        prev_variant != Some(std::mem::discriminant(&st.view));
-                                    inner.state = Some(*st);
-                                    inner.render_now(bump);
-                                }
-                                Cmd::Focus => {}
                             }
-                        }
-                        if focus_req && inner.state.is_some() {
-                            inner.reveal = 1.0;
-                            inner.focused = true;
-                            inner.render_now(true);
-                            let _ = SetForegroundWindow(hwnd);
+                            Cmd::Show(st) => {
+                                let unchanged = inner.state.as_ref() == Some(st.as_ref())
+                                    && inner.visible
+                                    && !focus_req;
+                                if let Some(f) = st.force_reveal {
+                                    inner.reveal = f.clamp(0.0, 1.0);
+                                } else if st.pinned {
+                                    inner.reveal = 1.0;
+                                }
+                                let prev_variant = inner
+                                    .state
+                                    .as_ref()
+                                    .map(|s| std::mem::discriminant(&s.view));
+                                let bump = prev_variant != Some(std::mem::discriminant(&st.view));
+                                inner.state = Some(*st);
+                                if !unchanged || bump {
+                                    inner.render_now(bump, &mut post);
+                                }
+                            }
+                            Cmd::Focus => {}
                         }
                     }
+                    if focus_req && inner.state.is_some() {
+                        inner.reveal = 1.0;
+                        inner.focused = true;
+                        inner.render_now(true, &mut post);
+                        post.focus = true;
+                    }
+                    (!post.is_empty()).then(|| (inner.channel(), post))
                 });
+                if let Some(((ev_tx, notify), post)) = out {
+                    run_post(hwnd, &ev_tx, &notify, post);
+                }
                 continue;
             }
             if msg.message == WM_TIMER && msg.hwnd == hwnd && msg.wParam.0 == TIMER_ANIM {
-                INNER.with(|cell| {
-                    if let Some(inner) = cell.borrow_mut().as_mut()
-                        && inner.state.is_some()
-                    {
-                        let animate = inner.state.as_ref().is_some_and(|s| s.animate);
-                        let is_idle = matches!(
-                            inner.state.as_ref().map(|s| &s.view),
-                            Some(AeroView::Idle { .. } | AeroView::Done { .. })
-                        );
-                        if animate {
-                            let step = if is_idle { 0.030 } else { 0.055 };
-                            inner.phase = (inner.phase + step) % TAU;
-                        }
-                        let hover_changed = inner.update_hover_from_cursor();
-                        inner.last_tick = Instant::now();
-                        if animate || hover_changed || inner.focused {
-                            inner.render_now(false);
-                        }
+                let out = INNER.with(|cell| {
+                    let Ok(mut b) = cell.try_borrow_mut() else {
+                        return None;
+                    };
+                    let inner = b.as_mut()?;
+                    inner.state.as_ref()?;
+                    let mut post = Post::default();
+                    let animate = inner.state.as_ref().is_some_and(|s| s.animate);
+                    let is_idle_calm = matches!(
+                        inner.state.as_ref().map(|s| &s.view),
+                        Some(AeroView::Idle { .. } | AeroView::Done { .. })
+                    ) && inner.reveal <= 0.005
+                        && !inner.focused
+                        && inner.hovered.is_none();
+                    let hover_changed = inner.update_hover_from_cursor(&mut post);
+                    let dt = inner.last_tick.elapsed().as_secs_f32().clamp(0.0, 0.1);
+                    inner.last_tick = Instant::now();
+                    if animate {
+                        let speed = if is_idle_calm { 0.9 } else { 1.65 };
+                        inner.phase = (inner.phase + speed * dt) % TAU;
                     }
+                    // Pace calm idle orb breathing gently (~16 fps) while keeping active states silky (~30 fps).
+                    let min_interval = if is_idle_calm {
+                        Duration::from_millis(60)
+                    } else {
+                        Duration::from_millis(30)
+                    };
+                    if hover_changed
+                        || ((animate || inner.focused)
+                            && inner.last_render.elapsed() >= min_interval)
+                    {
+                        inner.render_now(false, &mut post);
+                    }
+                    (!post.is_empty()).then(|| (inner.channel(), post))
                 });
+                if let Some(((ev_tx, notify), post)) = out {
+                    run_post(hwnd, &ev_tx, &notify, post);
+                }
                 continue;
             }
             let _ = TranslateMessage(&msg);
