@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{HMODULE, RECT};
 use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE_UNKNOWN, D3D_FEATURE_LEVEL_11_0};
 use windows::Win32::Graphics::Direct3D11::{
-    D3D11_CPU_ACCESS_READ, D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_MAP_READ,
+    D3D11_BOX, D3D11_CPU_ACCESS_READ, D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_MAP_READ,
     D3D11_MAPPED_SUBRESOURCE, D3D11_SDK_VERSION, D3D11_TEXTURE2D_DESC, D3D11_USAGE_STAGING,
     D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D,
 };
@@ -241,6 +241,53 @@ impl DxgiCapture {
         Ok(data)
     }
 
+    /// Reads only the clamped dirty regions from a staging texture that still holds the previous
+    /// frame, updating a clone of `prev` instead of copying the entire monitor across PCIe.
+    fn read_staging_regions(
+        &self,
+        tex: &ID3D11Texture2D,
+        w: u32,
+        h: u32,
+        prev: &[u8],
+        regions: &[(u32, u32, u32, u32)],
+    ) -> Result<Vec<u8>> {
+        let row = w as usize * 4;
+        let expected = row * h as usize;
+        if prev.len() != expected {
+            return self.read_staging(tex, w, h);
+        }
+        let mut data = prev.to_vec();
+        let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+        // SAFETY: staging texture is CPU-readable; every `(x0, y0, x1, y1)` in `regions` is
+        // already clamped inside `0..w` x `0..h`, and `pitch >= row`.
+        unsafe {
+            self.context
+                .Map(tex, 0, D3D11_MAP_READ, 0, Some(&mut mapped))
+                .map_err(|e| err("Map", e))?;
+            let src = mapped.pData as *const u8;
+            let pitch = mapped.RowPitch as usize;
+            if src.is_null() || pitch < row {
+                self.context.Unmap(tex, 0);
+                return Err(Error::Capture(format!(
+                    "unexpected staging pitch {pitch} for row width {row}"
+                )));
+            }
+            for &(x0, y0, x1, y1) in regions {
+                let byte_off = x0 as usize * 4;
+                let span = (x1 - x0) as usize * 4;
+                for y in y0 as usize..y1 as usize {
+                    std::ptr::copy_nonoverlapping(
+                        src.add(y * pitch + byte_off),
+                        data.as_mut_ptr().add(y * row + byte_off),
+                        span,
+                    );
+                }
+            }
+            self.context.Unmap(tex, 0);
+        }
+        Ok(data)
+    }
+
     fn dirty_rects(&mut self, info: &DXGI_OUTDUPL_FRAME_INFO) -> Vec<Rect> {
         let size = info.TotalMetadataBufferSize as usize;
         if size == 0 {
@@ -324,10 +371,55 @@ impl DxgiCapture {
         let mut desc = D3D11_TEXTURE2D_DESC::default();
         // SAFETY: `desc` is a local out value.
         unsafe { tex.GetDesc(&mut desc) };
+        let had_matching_staging = self.staging.as_ref().is_some_and(|(_, sw, sh, sf)| {
+            *sw == desc.Width && *sh == desc.Height && *sf == desc.Format
+        });
         let staging = self.staging(&desc)?;
-        // SAFETY: both textures belong to `self.device` and have the same size and format.
-        unsafe { self.context.CopyResource(&staging, &tex) };
-        let data = self.read_staging(&staging, desc.Width, desc.Height)?;
+        let clamped: Vec<(u32, u32, u32, u32)> = dirty
+            .iter()
+            .filter_map(|r| clamp_rect(*r, desc.Width, desc.Height))
+            .collect();
+        let total_px = u64::from(desc.Width) * u64::from(desc.Height);
+        let dirty_px: u64 = clamped
+            .iter()
+            .map(|&(x0, y0, x1, y1)| u64::from(x1 - x0) * u64::from(y1 - y0))
+            .sum();
+        let use_partial = had_matching_staging
+            && self.last.is_some()
+            && !clamped.is_empty()
+            && clamped.len() <= 16
+            && dirty_px.saturating_mul(10) < total_px.saturating_mul(6);
+        let data = if use_partial && let Some(prev) = self.last.as_ref() {
+            for &(x0, y0, x1, y1) in &clamped {
+                let src_box = D3D11_BOX {
+                    left: x0,
+                    top: y0,
+                    front: 0,
+                    right: x1,
+                    bottom: y1,
+                    back: 1,
+                };
+                // SAFETY: both textures belong to `self.device`, share format/size, and `src_box`
+                // is clamped to `0..Width` x `0..Height`.
+                unsafe {
+                    self.context.CopySubresourceRegion(
+                        &staging,
+                        0,
+                        x0,
+                        y0,
+                        0,
+                        &tex,
+                        0,
+                        Some(&src_box),
+                    );
+                }
+            }
+            self.read_staging_regions(&staging, desc.Width, desc.Height, &prev.data, &clamped)?
+        } else {
+            // SAFETY: both textures belong to `self.device` and have the same size and format.
+            unsafe { self.context.CopyResource(&staging, &tex) };
+            self.read_staging(&staging, desc.Width, desc.Height)?
+        };
         self.seq += 1;
         let frame = Frame {
             monitor: self.info.clone(),
@@ -389,9 +481,28 @@ impl ScreenSource for DxgiCapture {
     }
 }
 
+/// Clamps a dirty rect to `(x0, y0, x1, y1)` within `0..w` x `0..h`.
+fn clamp_rect(r: Rect, w: u32, h: u32) -> Option<(u32, u32, u32, u32)> {
+    let x0 = r.x.clamp(0, w as i32) as u32;
+    let y0 = r.y.clamp(0, h as i32) as u32;
+    let x1 = (r.x + r.w).clamp(0, w as i32) as u32;
+    let y1 = (r.y + r.h).clamp(0, h as i32) as u32;
+    (x1 > x0 && y1 > y0).then_some((x0, y0, x1, y1))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clamp_rect_bounds_dirty_regions() {
+        assert_eq!(
+            clamp_rect(Rect::new(-10, 5, 60, 20), 100, 100),
+            Some((0, 5, 50, 25))
+        );
+        assert_eq!(clamp_rect(Rect::new(120, 10, 20, 20), 100, 100), None);
+        assert_eq!(clamp_rect(Rect::new(10, 10, 0, 20), 100, 100), None);
+    }
 
     #[test]
     #[ignore = "needs a real desktop"]
