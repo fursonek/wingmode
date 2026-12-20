@@ -51,7 +51,7 @@ impl OpenAiCompatConfig {
         let timeout = get("WINGMODE_TIMEOUT_SECS")
             .and_then(|s| s.parse::<u64>().ok())
             .map(Duration::from_secs)
-            .unwrap_or(Duration::from_secs(90));
+            .unwrap_or(Duration::from_secs(45));
         Ok(Self {
             base_url,
             api_key,
@@ -69,6 +69,7 @@ pub struct OpenAiCompat {
 impl OpenAiCompat {
     pub fn new(cfg: OpenAiCompatConfig) -> Result<Self> {
         let client = reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(12))
             .timeout(cfg.timeout)
             .pool_idle_timeout(Duration::from_secs(90))
             .user_agent(concat!("wingmode/", env!("CARGO_PKG_VERSION")))

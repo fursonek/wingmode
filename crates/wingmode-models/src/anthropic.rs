@@ -47,7 +47,7 @@ impl ClaudeConfig {
             timeout: get("WINGMODE_TIMEOUT_SECS")
                 .and_then(|s| s.parse::<u64>().ok())
                 .map(Duration::from_secs)
-                .unwrap_or(Duration::from_secs(90)),
+                .unwrap_or(Duration::from_secs(45)),
             base_url: None,
             api_key: None,
         }
@@ -87,7 +87,7 @@ impl Claude {
         let effort = effort_level(&cfg.effort)?;
         let mut builder = anthropic::ClientBuilder::from_env()
             .timeout(cfg.timeout)
-            .max_retries(2);
+            .max_retries(1);
         if let Some(url) = &cfg.base_url {
             builder = builder.base_url(url.clone());
         }
