@@ -56,6 +56,9 @@ impl Voice {
     pub fn transcribing(&self) -> bool {
         self.work.is_some()
     }
+    pub fn level(&self) -> f32 {
+        self.levels.back().copied().unwrap_or(0.65).clamp(0.15, 1.0)
+    }
     /// Something is going on that clicking away should not interrupt.
     pub fn busy(&self) -> bool {
         self.listening() || self.transcribing() || self.install.is_some()

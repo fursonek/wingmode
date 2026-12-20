@@ -212,6 +212,7 @@ impl WingmodeApp {
                 self.focus_cancel = true;
             }
             "done" => {
+                self.panel = Panel::None;
                 self.log.step = 9;
                 self.log.waypoints[2].took = Some(4.8);
                 self.log.waypoints[2]
@@ -264,6 +265,7 @@ impl WingmodeApp {
                 self.idle_pinned = false;
                 self.idle_hover = false;
                 self.focus_task = false;
+                self.demo_force_reveal = Some(0.0);
                 self.hide_after_first = true;
             }
             "idle-hover" => {
@@ -273,6 +275,8 @@ impl WingmodeApp {
                 self.recents.clear();
                 self.idle_pinned = true;
                 self.idle_hover = true;
+                self.demo_force_reveal = Some(1.0);
+                self.hide_after_first = true;
             }
             "flying" => {
                 self.panel = Panel::None;
