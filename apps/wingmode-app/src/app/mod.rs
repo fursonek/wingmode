@@ -47,8 +47,13 @@ const IDLE_HIDE_GRACE: Duration = Duration::from_millis(300);
 /// Cursor hit radius around the idle rosette center (logical px).
 const IDLE_ORB_HIT_R: f32 = 34.0;
 const LOG_MAX_HEIGHT: f32 = 210.0;
-/// Pixels between the top of the screen and the bar (leaves clean sky for the floating rosette).
-const TOP_MARGIN: i32 = 52;
+/// Logical pixels between the top of the screen and the bar (generous breathing room for the
+/// floating rosette so it stays clear of the screen edge and browser tab strips across all DPIs).
+const TOP_MARGIN_LOGICAL: f32 = 86.0;
+
+fn top_margin_px(scale: f32) -> i32 {
+    (TOP_MARGIN_LOGICAL * scale.max(0.5)).round() as i32
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Panel {
@@ -137,6 +142,7 @@ pub struct WingmodeApp {
     orb: Option<OrbOverlay>,
     last_orb: Option<OrbPlacement>,
     aero: Option<AeroSurface>,
+    last_aero: Option<wingmode_overlay::AeroState>,
     aero_focused: bool,
     live_hidden: bool,
     shortcut_focus_aero: bool,
@@ -196,6 +202,8 @@ impl WingmodeApp {
         let quiet = launch.quiet();
         let mut tray_rx = None;
         let orb_area;
+        let init_scale = cc.egui_ctx.pixels_per_point();
+        let top_px = top_margin_px(init_scale);
         if quiet {
             // A demo or test run stays off the main screen: another monitor, no focus.
             let area = match launch.monitor {
@@ -204,7 +212,7 @@ impl WingmodeApp {
             }
             .map_or_else(win::primary_area, |m| m.bounds);
             orb_area = area;
-            win::place_top(hwnd, area, TOP_MARGIN);
+            win::place_top(hwnd, area, top_px);
         } else {
             orb_area = win::primary_area();
             if launch.background {
@@ -214,7 +222,7 @@ impl WingmodeApp {
                     0,
                 );
             } else {
-                win::place_top(hwnd, orb_area, TOP_MARGIN);
+                win::place_top(hwnd, orb_area, top_px);
             }
             let ctx = cc.egui_ctx.clone();
             win::spawn_shortcut(hwnd, shortcut.clone(), move || ctx.request_repaint());
@@ -228,7 +236,7 @@ impl WingmodeApp {
                 move || ctx.request_repaint(),
             ));
         }
-        let orb_anchor = (orb_area.x + orb_area.w / 2, orb_area.y + TOP_MARGIN);
+        let orb_anchor = (orb_area.x + orb_area.w / 2, orb_area.y + top_px);
         let overlay = if launch.demo.is_none() {
             monitors
                 .iter()
@@ -273,6 +281,7 @@ impl WingmodeApp {
             orb,
             last_orb: None,
             aero,
+            last_aero: None,
             aero_focused: false,
             live_hidden: false,
             shortcut_focus_aero: false,
@@ -369,7 +378,14 @@ impl WingmodeApp {
         let now = ctx.input(|i| i.time);
         if !self.has_key() {
             self.set_panel(now, Panel::Settings);
-            self.key_note = Some(("Add your Claude API key to fly.".into(), true));
+            self.key_note = Some((
+                format!(
+                    "Add your {} API key to fly.",
+                    self.settings.provider_choice().label
+                ),
+                true,
+            ));
+            self.show_eframe_window();
             return;
         }
         self.log = Log {
@@ -440,6 +456,7 @@ impl WingmodeApp {
             Fix::OpenSettings => {
                 let now = ctx.input(|i| i.time);
                 self.set_panel(now, Panel::Settings);
+                self.show_eframe_window();
             }
         }
     }
@@ -957,8 +974,9 @@ impl eframe::App for WingmodeApp {
                 win::hide(self.hwnd);
                 if !self.quiet {
                     let area = win::primary_area();
-                    self.orb_anchor = (area.x + area.w / 2, area.y + TOP_MARGIN);
-                    win::place_top(self.hwnd, area, TOP_MARGIN);
+                    let top_px = top_margin_px(ctx.pixels_per_point());
+                    self.orb_anchor = (area.x + area.w / 2, area.y + top_px);
+                    win::place_top(self.hwnd, area, top_px);
                 }
                 self.idle_hidden = true;
                 self.hide_after_first = false;
@@ -1027,13 +1045,17 @@ impl eframe::App for WingmodeApp {
                 ctx.request_repaint_after(Duration::from_millis(120));
             }
         } else if self.panel == Panel::Settings && self.hold.is_none() {
-            if let Some(a) = &self.aero {
+            if self.last_aero.take().is_some()
+                && let Some(a) = &self.aero
+            {
                 a.hide();
             }
             self.hide_orb();
             self.update_border();
         } else {
-            if let Some(a) = &self.aero {
+            if self.last_aero.take().is_some()
+                && let Some(a) = &self.aero
+            {
                 a.hide();
             }
             self.update_border();

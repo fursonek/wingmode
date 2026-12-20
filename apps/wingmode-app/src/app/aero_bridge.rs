@@ -192,7 +192,8 @@ impl WingmodeApp {
         }
     }
 
-    fn show_eframe_window(&mut self) {
+    pub(super) fn show_eframe_window(&mut self) {
+        self.last_aero = None;
         if let Some(aero) = &self.aero {
             aero.hide();
         }
@@ -246,7 +247,9 @@ impl WingmodeApp {
                     danger,
                     settled,
                     countdown_label,
-                    countdown_frac: left.as_secs_f32() / HOLD_TIMEOUT.as_secs_f32(),
+                    countdown_frac: ((left.as_secs_f32() / HOLD_TIMEOUT.as_secs_f32()) * 100.0)
+                        .round()
+                        / 100.0,
                 },
             };
         }
@@ -419,7 +422,9 @@ impl WingmodeApp {
         }
         let owns = self.aero_owns_ui();
         if !owns || self.live_hidden {
-            if let Some(aero) = &self.aero {
+            if self.last_aero.take().is_some()
+                && let Some(aero) = &self.aero
+            {
                 aero.hide();
             }
             return;
@@ -436,16 +441,20 @@ impl WingmodeApp {
         let orb_cy = self.orb_anchor.1 - (ORB_OFFSET_ABOVE_TOP * scale).round() as i32;
         let view = self.build_aero_view();
         let pinned = self.idle_pinned || !self.task.trim().is_empty();
+        let next = AeroState {
+            view,
+            anchor_x: self.orb_anchor.0,
+            orb_cy,
+            scale,
+            animate: !reduced(),
+            pinned,
+            force_reveal: self.demo_force_reveal,
+        };
         if let Some(aero) = &self.aero {
-            aero.show(AeroState {
-                view,
-                anchor_x: self.orb_anchor.0,
-                orb_cy,
-                scale,
-                animate: !reduced(),
-                pinned,
-                force_reveal: self.demo_force_reveal,
-            });
+            if self.last_aero.as_ref() != Some(&next) {
+                self.last_aero = Some(next.clone());
+                aero.show(next);
+            }
             if self.shortcut_focus_aero {
                 self.shortcut_focus_aero = false;
                 aero.focus();
