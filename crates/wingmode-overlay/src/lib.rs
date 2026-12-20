@@ -7,6 +7,6 @@ pub mod mark;
 #[cfg(windows)]
 pub mod win;
 
-pub use draw::{OverlayState, render};
+pub use draw::{OrbKind, OverlayState, render, render_orb, render_orb_phase};
 #[cfg(windows)]
-pub use win::Overlay;
+pub use win::{OrbOverlay, OrbPlacement, Overlay};

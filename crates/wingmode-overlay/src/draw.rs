@@ -242,31 +242,108 @@ fn rosette_path(cx: f32, cy: f32, base_r: f32, phase: f32) -> Option<tiny_skia::
     pb.finish()
 }
 
+/// Palette for the sculpted rosette emblem.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OrbKind {
+    /// Quiet standby state in the command bar.
+    Idle,
+    /// Wingmode is flying.
+    Agent,
+    /// Waiting for the person's approval.
+    Hold,
+    /// Microphone is open / transcribing.
+    Listening,
+    /// Flight completed cleanly.
+    Done,
+    /// Person has control.
+    You,
+}
+
+/// Renders just the sculpted glowing rosette centered in a `px × px` transparent pixmap
+/// (with enough padding for the full radial bloom).
+pub fn render_orb(kind: OrbKind, px: u32, pulse_on: bool) -> Option<Pixmap> {
+    render_orb_phase(kind, px, pulse_on, if pulse_on { 0.15 } else { 0.6 })
+}
+
+/// Renders the sculpted glowing rosette at an explicit petal rotation `phase` (radians).
+pub fn render_orb_phase(kind: OrbKind, px: u32, pulse_on: bool, phase: f32) -> Option<Pixmap> {
+    let mut pm = Pixmap::new(px.max(1), px.max(1))?;
+    // Base `emblem_orb` outer_r is 18*s and bloom reaches 18*2.55 ≈ 46*s -> fit inside 52*s half-width.
+    let s = px as f32 / 104.0;
+    let c = px as f32 / 2.0;
+    let badge = match kind {
+        OrbKind::Idle => Badge::Idle,
+        OrbKind::Agent => Badge::Agent,
+        OrbKind::Hold | OrbKind::Listening => Badge::Hold,
+        OrbKind::Done => Badge::Done,
+        OrbKind::You => Badge::You,
+    };
+    emblem_orb_phase(&mut pm, badge, c, c, s, pulse_on, phase);
+    Some(pm)
+}
+
 /// Draws a sculpted luminous organic rosette emblem with Wingmode's two-dart mark inside.
 /// Designed to sit cleanly in front of (and just kissing) the top edge of the capsule.
 fn emblem_orb(pm: &mut Pixmap, kind: Badge, cx: f32, cy: f32, s: f32, pulse_on: bool) {
+    let phase = if pulse_on { 0.15 } else { 0.6 };
+    emblem_orb_phase(pm, kind, cx, cy, s, pulse_on, phase);
+}
+
+fn emblem_orb_phase(
+    pm: &mut Pixmap,
+    kind: Badge,
+    cx: f32,
+    cy: f32,
+    s: f32,
+    pulse_on: bool,
+    phase: f32,
+) {
     let outer_r = 18.0 * s;
     let core_r = 13.0 * s;
-    let intensity = if pulse_on { 1.0 } else { 0.68 };
+    let intensity = if matches!(kind, Badge::Idle) {
+        if pulse_on { 0.85 } else { 0.52 }
+    } else if pulse_on {
+        1.0
+    } else {
+        0.72
+    };
 
     let (aura, hi, mid, deep, core_fill, lead, wing) = match kind {
-        Badge::Agent => (
-            night::VOLT,
-            Rgb(224, 255, 130),
-            night::VOLT,
-            Rgb(92, 148, 12),
-            Some(night::SURFACE_100),
+        Badge::Idle => (
+            Rgb(148, 163, 184),
+            Rgb(226, 232, 240),
+            Rgb(100, 116, 139),
+            Rgb(30, 41, 59),
+            Some(Rgb(9, 13, 20)),
             night::INK,
-            night::VOLT,
+            Rgb(200, 255, 61),
+        ),
+        Badge::Agent => (
+            Rgb(163, 230, 53),
+            Rgb(236, 252, 203),
+            Rgb(163, 230, 53),
+            Rgb(63, 98, 18),
+            Some(Rgb(9, 13, 20)),
+            night::INK,
+            Rgb(200, 255, 61),
         ),
         Badge::Hold => (
-            night::ICE,
-            Rgb(218, 240, 255),
-            Rgb(132, 198, 255),
-            Rgb(48, 110, 184),
-            Some(night::SURFACE_100),
+            Rgb(96, 165, 250),
+            Rgb(224, 242, 254),
+            Rgb(96, 165, 250),
+            Rgb(29, 78, 216),
+            Some(Rgb(9, 13, 20)),
             night::INK,
-            night::ICE,
+            Rgb(125, 211, 252),
+        ),
+        Badge::Done => (
+            Rgb(52, 211, 153),
+            Rgb(209, 250, 229),
+            Rgb(52, 211, 153),
+            Rgb(4, 120, 87),
+            Some(Rgb(9, 13, 20)),
+            night::INK,
+            Rgb(52, 211, 153),
         ),
         Badge::You => (
             night::ICE,
@@ -281,6 +358,28 @@ fn emblem_orb(pm: &mut Pixmap, kind: Badge, cx: f32, cy: f32, s: f32, pulse_on: 
 
     // Smooth atmospheric bloom behind the rosette (no stepped rings).
     radial_glow(pm, cx, cy, outer_r * 2.55, aura, 0.34 * intensity);
+    // Resting idle orb emits a soft expanding ice whisper halo (Aero Liquid signature).
+    if matches!(kind, Badge::Idle) {
+        let t = (phase / std::f32::consts::TAU).rem_euclid(1.0);
+        let halo_r = outer_r * (1.02 + t * 1.18);
+        let halo_a = (1.0 - t).powi(2) * 0.38;
+        if halo_a > 0.01
+            && let Some(ring) =
+                rounded(cx - halo_r, cy - halo_r, halo_r * 2.0, halo_r * 2.0, halo_r)
+        {
+            let stroke = Stroke {
+                width: 1.0 * s,
+                ..Stroke::default()
+            };
+            pm.stroke_path(
+                &ring,
+                &paint(Rgb(186, 230, 253), halo_a),
+                &stroke,
+                Transform::identity(),
+                None,
+            );
+        }
+    }
     // Subtle soft contact shadow grounding the emblem over the capsule edge.
     radial_glow(
         pm,
@@ -292,7 +391,6 @@ fn emblem_orb(pm: &mut Pixmap, kind: Badge, cx: f32, cy: f32, s: f32, pulse_on: 
     );
 
     // Sculpted 7-lobe organic rosette shaded diagonally like liquid glass.
-    let phase = if pulse_on { 0.15 } else { 0.6 };
     if let Some(rosette) = rosette_path(cx, cy, outer_r, phase) {
         let stops = vec![
             GradientStop::new(0.0, color(hi, 0.98 * intensity + 0.02)),
@@ -406,8 +504,10 @@ fn emblem_orb(pm: &mut Pixmap, kind: Badge, cx: f32, cy: f32, s: f32, pulse_on: 
 /// Badge kinds, after `wm-control`.
 #[derive(Clone, Copy)]
 enum Badge {
+    Idle,
     Agent,
     Hold,
+    Done,
     You,
 }
 
@@ -469,7 +569,8 @@ fn capsule(pm: &mut Pixmap, spec: Capsule<'_>) -> f32 {
 
     let accent = match kind {
         Badge::Agent => night::VOLT,
-        Badge::Hold | Badge::You => night::ICE,
+        Badge::Done => Rgb(52, 211, 153),
+        Badge::Idle | Badge::Hold | Badge::You => night::ICE,
     };
 
     // Soft feathered drop shadow (multi-step ultra-low alpha so no hard halo edge).
@@ -514,9 +615,10 @@ fn capsule(pm: &mut Pixmap, spec: Capsule<'_>) -> f32 {
                 match kind {
                     Badge::Agent => night::VOLT,
                     Badge::Hold => night::ICE,
-                    Badge::You => night::LINE_STRONG,
+                    Badge::Done => Rgb(52, 211, 153),
+                    Badge::Idle | Badge::You => night::LINE_STRONG,
                 },
-                if matches!(kind, Badge::You) {
+                if matches!(kind, Badge::Idle | Badge::You) {
                     0.85
                 } else {
                     0.36
