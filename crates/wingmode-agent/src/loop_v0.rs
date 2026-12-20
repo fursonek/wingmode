@@ -426,7 +426,12 @@ struct Cockpit<'a, T, I, O> {
     /// circles.
     step_lines: Vec<String>,
     prev_lines: Vec<String>,
+    prev_prev_lines: Vec<String>,
     repeats: u32,
+    oscillations: u32,
+    scroll_unchanged: u32,
+    unchanged_streak: u32,
+    prev_fg: Option<(String, String)>,
 }
 
 impl<T: UiTree, I: Injector, O: Operator> Cockpit<'_, T, I, O> {
@@ -746,7 +751,12 @@ where
         tasks: Vec::new(),
         step_lines: Vec::new(),
         prev_lines: Vec::new(),
+        prev_prev_lines: Vec::new(),
         repeats: 0,
+        oscillations: 0,
+        scroll_unchanged: 0,
+        unchanged_streak: 0,
+        prev_fg: None,
         glide: if opts.glide_ms == 0 {
             Motion::Instant
         } else {
@@ -769,10 +779,10 @@ where
             return report(Outcome::Stopped, step - 1, c.executed, usage);
         }
         c.op.event(FlightEvent::Step { n: step });
-        // The same actions as the step before, again: the model does not see that they did
-        // not help. Warn once, then end the flight rather than burn steps (from Freefall).
+        // The same actions as the step before, or alternating A->B->A->B: the model is stuck
+        // without noticing. Warn once with actionable feedback, then end the flight.
         let lines = std::mem::take(&mut c.step_lines);
-        let only_scrolls = lines.iter().all(|l| l.starts_with("scroll"));
+        let only_scrolls = !lines.is_empty() && lines.iter().all(|l| l.starts_with("scroll"));
         if !lines.is_empty() && !only_scrolls && lines == c.prev_lines {
             c.repeats += 1;
             if c.repeats >= 2 {
@@ -785,10 +795,32 @@ where
             c.history.push(
                 "(you did exactly the same actions as the step before: they did not do what you expected. Do something different, or say what is blocking you. The same actions again will end the flight)".into(),
             );
+        } else if !lines.is_empty()
+            && !only_scrolls
+            && !c.prev_prev_lines.is_empty()
+            && lines == c.prev_prev_lines
+            && lines != c.prev_lines
+        {
+            c.oscillations += 1;
+            c.repeats = 0;
+            if c.oscillations >= 2 {
+                c.op.event(FlightEvent::Say(
+                    "Stopped: actions kept looping between the same two steps.",
+                ));
+                c.input.release_all()?;
+                return report(Outcome::Stuck, step - 1, c.executed, usage);
+            }
+            c.history.push(
+                "(you are alternating between the same two sets of actions without finishing. Break the cycle: use look, a different control, or say what is blocking you)".into(),
+            );
         } else if !lines.is_empty() {
             c.repeats = 0;
+            if !only_scrolls {
+                c.oscillations = 0;
+            }
         }
         if !lines.is_empty() {
+            c.prev_prev_lines = std::mem::take(&mut c.prev_lines);
             c.prev_lines = lines;
         }
         // A step of only wp lines is a model treading water: say so, so it acts.
@@ -923,15 +955,25 @@ where
             let mut all: Vec<Action> = Vec::new();
             let mut reply = None;
             let mut first_line = None;
+            let mut ignored_bad_line = false;
+            let mut last_parse_err = None;
             let flow = 'stream: loop {
                 while let Some(line) = pending.pop_front().or_else(|| rx.try_recv().ok()) {
                     let acts = match parse_plan(&line) {
                         Ok(a) => a,
                         Err(e) => {
-                            if c.executed > 0 {
-                                let _ = c.input.release_all();
+                            // Ignore stray commentary/markdown lines when the model still emits
+                            // valid action lines in the same reply; only fail if nothing parsed.
+                            tracing::warn!(line = %line, error = %e, "ignoring non-action line");
+                            if !ignored_bad_line {
+                                ignored_bad_line = true;
+                                c.history.push(
+                                    "(ignored non-action line: reply with bare action lines only)"
+                                        .into(),
+                                );
                             }
-                            return Err(Error::Parse(e.to_string()));
+                            last_parse_err = Some(e.to_string());
+                            continue;
                         }
                     };
                     for a in acts {
@@ -960,9 +1002,9 @@ where
             let reply_usage = reply.as_ref().map(|r: &wingmode_core::PlanReply| r.usage);
             usage.add(reply_usage.unwrap_or_default());
             if all.is_empty() && matches!(flow, Flow::Next) {
-                return Err(Error::Parse(
-                    "the model replied with no action lines".into(),
-                ));
+                return Err(Error::Parse(last_parse_err.unwrap_or_else(|| {
+                    "the model replied with no action lines".into()
+                })));
             }
             c.op.event(FlightEvent::Planned {
                 actions: &all,
@@ -988,6 +1030,41 @@ where
         if settled.stopped {
             c.input.release_all()?;
             return report(Outcome::Stopped, step, c.executed, usage);
+        }
+        // Surface silent no-op actions to the model so it adapts instead of hallucinating forward.
+        let fg_now = c.input.foreground().map(|f| (f.app, f.title));
+        let fg_changed = fg_now != c.prev_fg;
+        c.prev_fg = fg_now;
+        if !c.step_lines.is_empty() {
+            let only_scrolls = c.step_lines.iter().all(|l| l.starts_with("scroll"));
+            if settled.changes == 0 && !fg_changed {
+                if only_scrolls {
+                    c.scroll_unchanged += 1;
+                    if c.scroll_unchanged >= 3 {
+                        c.op.event(FlightEvent::Say(
+                            "Stopped: scrolling did not move the screen three times in a row.",
+                        ));
+                        c.input.release_all()?;
+                        return report(Outcome::Stuck, step, c.executed, usage);
+                    }
+                    if c.scroll_unchanged == 2 {
+                        c.history.push(
+                            "(scrolling did not change the screen — you may be at the end of the page; stop scrolling and use note, look, or done)".into(),
+                        );
+                    }
+                } else {
+                    c.unchanged_streak += 1;
+                    c.scroll_unchanged = 0;
+                    if c.unchanged_streak == 1 {
+                        c.history.push(
+                            "(no visual change detected after your last actions — if you expected a UI change, try look, a keyboard shortcut, or a different control)".into(),
+                        );
+                    }
+                }
+            } else {
+                c.unchanged_streak = 0;
+                c.scroll_unchanged = 0;
+            }
         }
     }
     report(Outcome::MaxSteps, opts.max_steps, c.executed, usage)
@@ -1743,5 +1820,90 @@ mod tests {
         assert_eq!(r.outcome, Outcome::Declined);
         assert_eq!(op.asked.len(), 1);
         assert!(op.asked[0].starts_with("secret "));
+    }
+
+    struct Alternating(std::sync::atomic::AtomicUsize, Arc<Mutex<Vec<String>>>);
+
+    impl Provider for Alternating {
+        async fn plan(&self, req: &PlanRequest) -> Result<PlanReply> {
+            self.1.lock().unwrap().push(req.user.clone());
+            let i = self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let text = if i.is_multiple_of(2) {
+                "key tab"
+            } else {
+                "key shift+tab"
+            };
+            Ok(PlanReply {
+                text: text.into(),
+                usage: Usage::default(),
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn oscillation_a_b_a_b_warns_then_stops() {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let (mut screen, mut input, mut op) = (
+            FakeScreen::new(800, 600, (0, 0)),
+            Timed::default(),
+            Op::new(true),
+        );
+        let r = fly(
+            &mut screen,
+            &mut NoTree,
+            &mut input,
+            &Alternating(std::sync::atomic::AtomicUsize::new(0), seen.clone()),
+            &mut op,
+            &FlightOptions {
+                tier: TierPolicy::Pixels,
+                max_steps: 10,
+                ..opts(true)
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(r.outcome, Outcome::Stuck);
+        let prompts = seen.lock().unwrap();
+        assert!(
+            prompts
+                .iter()
+                .any(|p| p.contains("alternating between the same two sets of actions")),
+            "expected oscillation warning in model prompt"
+        );
+    }
+
+    struct ChattyReply;
+
+    impl Provider for ChattyReply {
+        async fn plan(&self, _: &PlanRequest) -> Result<PlanReply> {
+            Ok(PlanReply {
+                text: "Sure, pressing enter now!\nkey enter\ndone".into(),
+                usage: Usage::default(),
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn stray_commentary_line_does_not_abort_valid_batch() {
+        let (mut screen, mut input, mut op) = (
+            FakeScreen::new(800, 600, (0, 0)),
+            Timed::default(),
+            Op::new(true),
+        );
+        let r = fly(
+            &mut screen,
+            &mut NoTree,
+            &mut input,
+            &ChattyReply,
+            &mut op,
+            &FlightOptions {
+                tier: TierPolicy::Pixels,
+                ..opts(true)
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(r.outcome, Outcome::Done);
+        assert_eq!(input.0.len(), 1);
     }
 }
