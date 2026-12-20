@@ -16,12 +16,12 @@ mod welcome;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
-use eframe::egui::{self, Color32, Key, Stroke, TextureHandle};
+use eframe::egui::{self, Color32, Key, Stroke};
 use wingmode_config::{Secret, mask};
 use wingmode_flightlog::{FlightDetail, FlightRow, Store};
-use wingmode_overlay::Overlay;
+use wingmode_overlay::{OrbKind, OrbOverlay, OrbPlacement, Overlay};
 
 use crate::flight::{
     self, FlightConfig, FlightHandle, FromFlight, HOLD_TIMEOUT, HoldAnswer, HoldRequest,
@@ -36,13 +36,18 @@ use crate::win::{self, Hwnd, Shortcut};
 /// Logical dimensions across the morphing bar states.
 pub const WIDTH: f32 = 428.0;
 pub const WIDTH_PANEL: f32 = 480.0;
-pub const WIDTH_LISTENING: f32 = 212.0;
-pub const WIDTH_FLYING: f32 = 256.0;
-pub const BAR_HEIGHT: f32 = 42.0;
-pub const PILL_HEIGHT: f32 = 38.0;
+pub const WIDTH_LISTENING: f32 = 216.0;
+pub const WIDTH_FLYING: f32 = 280.0;
+pub const BAR_HEIGHT: f32 = 40.0;
+pub const PILL_HEIGHT: f32 = 32.0;
+const ORB_OFFSET_ABOVE_TOP: f32 = 19.0;
+/// Grace period after the cursor leaves the idle orb / Ask bar before collapsing back.
+const IDLE_HIDE_GRACE: Duration = Duration::from_millis(300);
+/// Cursor hit radius around the idle rosette center (logical px).
+const IDLE_ORB_HIT_R: f32 = 34.0;
 const LOG_MAX_HEIGHT: f32 = 210.0;
-/// Pixels between the top of the screen and the bar.
-const TOP_MARGIN: i32 = 12;
+/// Pixels between the top of the screen and the bar (leaves clean sky for the floating rosette).
+const TOP_MARGIN: i32 = 52;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Panel {
@@ -128,7 +133,20 @@ pub struct WingmodeApp {
     hold: Option<HoldRequest>,
     log: Log,
     history: History,
-    mark: TextureHandle,
+    orb: Option<OrbOverlay>,
+    last_orb: Option<OrbPlacement>,
+    /// Physical `(center_x, bar_top_y)` where the rosette stays anchored even while the idle bar is hidden.
+    orb_anchor: (i32, i32),
+    /// Cursor is hovering over the idle rosette or revealed Ask bar.
+    idle_hover: bool,
+    /// Brief grace window before hiding the hover-revealed Ask bar after the cursor leaves.
+    idle_hover_until: Option<Instant>,
+    /// Ask bar is explicitly kept open (Ctrl+Space, tray open, or demo).
+    idle_pinned: bool,
+    /// Bar window is intentionally tucked away in idle orb-only mode.
+    idle_hidden: bool,
+    /// Raw action trace drawer inside the flight panel (collapsed by default).
+    show_trace: bool,
     key: Option<String>,
     key_input: String,
     key_note: Option<(String, bool)>,
@@ -170,6 +188,7 @@ impl WingmodeApp {
         let shortcut = Arc::new(Shortcut::default());
         let quiet = launch.quiet();
         let mut tray_rx = None;
+        let orb_area;
         if quiet {
             // A demo or test run stays off the main screen: another monitor, no focus.
             let area = match launch.monitor {
@@ -177,8 +196,10 @@ impl WingmodeApp {
                 None => monitors.iter().find(|m| !m.primary),
             }
             .map_or_else(win::primary_area, |m| m.bounds);
+            orb_area = area;
             win::place_top(hwnd, area, TOP_MARGIN);
         } else {
+            orb_area = win::primary_area();
             if launch.background {
                 win::place_top(
                     hwnd,
@@ -186,7 +207,7 @@ impl WingmodeApp {
                     0,
                 );
             } else {
-                win::place_top(hwnd, win::primary_area(), TOP_MARGIN);
+                win::place_top(hwnd, orb_area, TOP_MARGIN);
             }
             let ctx = cc.egui_ctx.clone();
             win::spawn_shortcut(hwnd, shortcut.clone(), move || ctx.request_repaint());
@@ -200,6 +221,7 @@ impl WingmodeApp {
                 move || ctx.request_repaint(),
             ));
         }
+        let orb_anchor = (orb_area.x + orb_area.w / 2, orb_area.y + TOP_MARGIN);
         let overlay = if launch.demo.is_none() {
             monitors
                 .iter()
@@ -210,15 +232,7 @@ impl WingmodeApp {
             None
         };
 
-        let pm = wingmode_overlay::mark::mark(96);
-        let mark = cc.egui_ctx.load_texture(
-            "mark",
-            egui::ColorImage::from_rgba_unmultiplied(
-                [96, 96],
-                &wingmode_overlay::mark::to_rgba(&pm),
-            ),
-            egui::TextureOptions::LINEAR,
-        );
+        let orb = OrbOverlay::start().ok();
         let key = Secret::Claude.get().ok().flatten();
         let mut settings = Settings::load();
         if launch.preview {
@@ -247,7 +261,14 @@ impl WingmodeApp {
             hold: None,
             log: Log::default(),
             history: History::default(),
-            mark,
+            orb,
+            last_orb: None,
+            orb_anchor,
+            idle_hover: false,
+            idle_hover_until: None,
+            idle_pinned: false,
+            idle_hidden: false,
+            show_trace: false,
             key,
             key_input: String::new(),
             key_note: None,
@@ -256,7 +277,10 @@ impl WingmodeApp {
             welcome_step: 0,
             welcome_since: 0.0,
             copied_at: None,
-            focus_task: true,
+            focus_task: panel == Panel::None
+                && !quiet
+                && !launch.background
+                && launch.task.is_some(),
             focus_cancel: false,
             width: WIDTH,
             height: 0.0,
@@ -265,7 +289,8 @@ impl WingmodeApp {
             quiet,
             demo_flying: false,
             start_now: launch.task.is_some(),
-            hide_after_first: launch.background && !quiet,
+            hide_after_first: (launch.background && !quiet)
+                || (panel == Panel::None && !quiet && launch.task.is_none()),
             voice: voice::Voice::default(),
             earlier: Vec::new(),
         };
@@ -364,6 +389,7 @@ impl WingmodeApp {
         if self.settings.live {
             // Get out of the way: the overlay shows the flight, and the app the person was in
             // gets the keyboard back.
+            self.hide_orb();
             win::hide(self.hwnd);
             win::restore_focus(Hwnd(self.shortcut.previous.load(Ordering::SeqCst)));
         }
@@ -450,6 +476,7 @@ impl WingmodeApp {
         }
         if hold_came {
             self.focus_cancel = true;
+            self.idle_hidden = false;
             self.panel_since = ctx.input(|i| i.time);
             win::bring_to_front(self.hwnd);
         }
@@ -464,6 +491,7 @@ impl WingmodeApp {
             self.set_panel(now, Panel::Log);
             self.load_history();
             if self.log.live && !win::is_visible(self.hwnd) {
+                self.idle_hidden = false;
                 win::show_quietly(self.hwnd);
             }
         }
@@ -494,6 +522,7 @@ impl WingmodeApp {
             return;
         }
         if a == HoldAnswer::Approve && self.log.live && !self.quiet {
+            self.hide_orb();
             win::hide(self.hwnd);
             win::restore_focus(Hwnd(self.shortcut.previous.load(Ordering::SeqCst)));
         }
@@ -610,11 +639,73 @@ impl WingmodeApp {
         }
     }
 
-    /// Hides the bar and gives the keyboard back to the app the person was in.
+    fn idle_mode(&self) -> bool {
+        self.panel == Panel::None && self.hold.is_none() && !self.flying() && !self.voice.busy()
+    }
+
+    fn poll_idle_hover(&mut self, ctx: &egui::Context) {
+        if !self.idle_mode() {
+            self.idle_hover = false;
+            self.idle_hover_until = None;
+            return;
+        }
+        // In idle orb-only mode (not pinned), poll cursor position cheaply so hovering the
+        // rosette slides the Ask bar smoothly into view without stealing keyboard focus.
+        let scale = ctx.pixels_per_point();
+        let orb_cx = self.orb_anchor.0 as f32;
+        let orb_cy = self.orb_anchor.1 as f32 - ORB_OFFSET_ABOVE_TOP * scale;
+        let hit_r = IDLE_ORB_HIT_R * scale;
+        let focused = ctx.input(|i| i.focused);
+
+        if let Some((cx, cy)) = win::cursor_pos() {
+            let dx = cx as f32 - orb_cx;
+            let dy = cy as f32 - orb_cy;
+            let in_orb = dx * dx + dy * dy <= hit_r * hit_r;
+            let in_bar = !self.idle_hidden
+                && win::window_rect(self.hwnd).is_some_and(|(l, t, r, b)| {
+                    let pad = (10.0 * scale).round() as i32;
+                    let bridge = (28.0 * scale).round() as i32;
+                    cx >= l - pad && cx <= r + pad && cy >= t - bridge && cy <= b + pad
+                });
+            if in_orb || (self.idle_hover && in_bar) {
+                self.idle_hover_until = Some(Instant::now() + IDLE_HIDE_GRACE);
+                if !self.idle_hover {
+                    self.idle_hover = true;
+                    if self.idle_hidden {
+                        self.idle_hidden = false;
+                        self.panel_since = ctx.input(|i| i.time);
+                        win::show_quietly(self.hwnd);
+                    }
+                }
+            } else if self.idle_hover {
+                if focused || !self.task.trim().is_empty() {
+                    self.idle_hover_until = Some(Instant::now() + IDLE_HIDE_GRACE);
+                } else if self.idle_hover_until.is_none_or(|t| Instant::now() >= t) {
+                    self.idle_hover = false;
+                    self.idle_hover_until = None;
+                    if !self.idle_pinned && !self.idle_hidden {
+                        self.idle_hidden = true;
+                        win::hide(self.hwnd);
+                    }
+                }
+            }
+        }
+        // Keep watching softly while idle orb-only or hovering so reveal/hide feels snappy.
+        if !self.idle_pinned || self.idle_hover {
+            ctx.request_repaint_after(Duration::from_millis(60));
+        }
+    }
+
+    /// Hides the Ask bar back into the resting idle rosette orb and returns focus to the
+    /// previous window.
     fn put_away(&mut self) {
         if self.quiet {
             return;
         }
+        self.idle_pinned = false;
+        self.idle_hover = false;
+        self.idle_hover_until = None;
+        self.idle_hidden = true;
         win::hide(self.hwnd);
         win::restore_focus(Hwnd(self.shortcut.previous.load(Ordering::SeqCst)));
     }
@@ -625,14 +716,84 @@ impl WingmodeApp {
         let now = ctx.input(|i| i.time);
         for c in cmds {
             match c {
-                TrayCmd::Open => {}
+                TrayCmd::Open => {
+                    self.idle_pinned = true;
+                    self.idle_hidden = false;
+                    self.focus_task = true;
+                }
                 TrayCmd::History => {
+                    self.idle_pinned = true;
+                    self.idle_hidden = false;
                     self.load_history();
                     self.set_panel(now, Panel::History);
                 }
-                TrayCmd::Settings => self.set_panel(now, Panel::Settings),
+                TrayCmd::Settings => {
+                    self.idle_pinned = true;
+                    self.idle_hidden = false;
+                    self.set_panel(now, Panel::Settings);
+                }
                 TrayCmd::Stop => self.stop_flight(),
             }
+        }
+    }
+
+    fn hide_orb(&mut self) {
+        if self.last_orb.take().is_some()
+            && let Some(orb) = &self.orb
+        {
+            orb.update(None);
+        }
+    }
+
+    fn sync_orb(&mut self, ctx: &egui::Context) {
+        let Some(orb) = &self.orb else { return };
+        let visible = win::is_visible(self.hwnd);
+        if visible
+            && !self.hide_after_first
+            && let Some((l, t, r, _)) = win::window_rect(self.hwnd)
+            && l > -10_000
+        {
+            self.orb_anchor = ((l + r) / 2, t);
+        }
+        // Only hide the floating rosette when a live flight is running under the full-screen
+        // overlay (which paints its own orb + capsule + brackets).
+        let live_hidden = self.flying() && self.log.live && !visible;
+        let next = if live_hidden {
+            None
+        } else {
+            let scale = ctx.pixels_per_point();
+            let kind = if self.hold.is_some() {
+                OrbKind::Hold
+            } else if self.voice.listening() || self.voice.transcribing() {
+                OrbKind::Listening
+            } else if self.flying() {
+                OrbKind::Agent
+            } else if self.panel == Panel::Log
+                && let Some(end) = &self.log.ending
+            {
+                if end.bad { OrbKind::You } else { OrbKind::Done }
+            } else {
+                OrbKind::Idle
+            };
+            let pulse_on = if reduced()
+                || (!self.flying() && !self.voice.listening() && self.hold.is_none())
+            {
+                true
+            } else {
+                ((ctx.input(|i| i.time) / 0.7) as u64).is_multiple_of(2)
+            };
+            Some(OrbPlacement {
+                kind,
+                cx: self.orb_anchor.0,
+                cy: self.orb_anchor.1 - (ORB_OFFSET_ABOVE_TOP * scale).round() as i32,
+                scale,
+                pulse_on,
+                animate: !reduced(),
+            })
+        };
+        if next != self.last_orb {
+            self.last_orb = next;
+            orb.update(next);
         }
     }
 
@@ -719,6 +880,9 @@ impl eframe::App for WingmodeApp {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        if let Some(orb) = &self.orb {
+            orb.update(None);
+        }
         if let Some(f) = &self.flight {
             f.stop();
         }
@@ -729,7 +893,12 @@ impl eframe::App for WingmodeApp {
         if self.hide_after_first {
             if ctx.cumulative_frame_nr() >= 1 {
                 win::hide(self.hwnd);
-                win::place_top(self.hwnd, win::primary_area(), TOP_MARGIN);
+                if !self.quiet {
+                    let area = win::primary_area();
+                    self.orb_anchor = (area.x + area.w / 2, area.y + TOP_MARGIN);
+                    win::place_top(self.hwnd, area, TOP_MARGIN);
+                }
+                self.idle_hidden = true;
                 self.hide_after_first = false;
             } else {
                 ctx.request_repaint();
@@ -740,14 +909,25 @@ impl eframe::App for WingmodeApp {
         self.poll_key_test(ctx);
         self.poll_voice(ctx);
         if self.shortcut.opened.swap(false, Ordering::SeqCst) {
+            self.idle_pinned = true;
+            self.idle_hidden = false;
             self.focus_task = true;
             if self.hold.is_some() {
                 self.focus_cancel = true;
             }
+        } else if !self.hide_after_first
+            && !win::is_visible(self.hwnd)
+            && !self.flying()
+            && self.hold.is_none()
+        {
+            // Keep state in sync if the global shortcut thread tucked the window away.
+            self.idle_pinned = false;
+            self.idle_hidden = true;
         }
         if std::mem::take(&mut self.start_now) {
             self.start(ctx);
         }
+        self.poll_idle_hover(ctx);
         // Nobody answered the hold: that is a no.
         if let Some(h) = &self.hold {
             let left = HOLD_TIMEOUT.saturating_sub(h.shown.elapsed());
@@ -761,6 +941,7 @@ impl eframe::App for WingmodeApp {
             }
         }
         self.update_border();
+        self.sync_orb(ctx);
 
         // Closing the window (Alt+F4) puts it in the tray; Quit really quits.
         if ctx.input(|i| i.viewport().close_requested())
@@ -805,7 +986,8 @@ impl eframe::App for WingmodeApp {
 
         ui.spacing_mut().item_spacing.y = 0.0;
         let below = self.below();
-        let want_w = if self.compact_pill() {
+        let compact = self.compact_pill();
+        let want_w = if compact {
             if self.voice.listening() || self.voice.transcribing() {
                 WIDTH_LISTENING
             } else {
@@ -819,6 +1001,7 @@ impl eframe::App for WingmodeApp {
         let w = ctx
             .animate_value_with_time(egui::Id::unique("window-width"), want_w, motion(0.18))
             .round();
+        let min_h = if compact { PILL_HEIGHT } else { BAR_HEIGHT };
         let inner = ui.vertical(|ui| {
             ui.set_width(w);
             self.command_bar(ui);
@@ -843,11 +1026,6 @@ impl eframe::App for WingmodeApp {
         });
 
         // Ease the window symmetrically around its horizontal center.
-        let min_h = if self.compact_pill() {
-            PILL_HEIGHT
-        } else {
-            BAR_HEIGHT
-        };
         let want_h = inner.response.rect.height().ceil().max(min_h);
         let h = ctx
             .animate_value_with_time(egui::Id::unique("window-height"), want_h, motion(0.16))
@@ -862,6 +1040,7 @@ impl eframe::App for WingmodeApp {
                 (h * ppp).round() as i32,
             );
         }
+        self.sync_orb(&ctx);
     }
 }
 

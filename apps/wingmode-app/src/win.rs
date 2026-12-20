@@ -5,10 +5,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, RECT, WPARAM};
+use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{
-    DWMWA_BORDER_COLOR, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmExtendFrameIntoClientArea,
-    DwmSetWindowAttribute,
+    DWMWA_BORDER_COLOR, DWMWA_EXTENDED_FRAME_BOUNDS, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
+    DwmExtendFrameIntoClientArea, DwmGetWindowAttribute, DwmSetWindowAttribute,
 };
 use windows::Win32::UI::Controls::MARGINS;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -16,10 +16,10 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     MOD_NOREPEAT, RegisterHotKey, SendInput, UnregisterHotKey, VK_SPACE,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetForegroundWindow, GetMessageW, GetSystemMetrics, GetWindowRect, IsWindow, IsWindowVisible,
-    MSG, SM_CXSCREEN, SM_CYSCREEN, SW_HIDE, SW_SHOW, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOSIZE,
-    SWP_NOZORDER, SetForegroundWindow, SetWindowDisplayAffinity, SetWindowPos, ShowWindow,
-    WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WM_HOTKEY,
+    GetCursorPos, GetForegroundWindow, GetMessageW, GetSystemMetrics, GetWindowRect, IsWindow,
+    IsWindowVisible, MSG, SM_CXSCREEN, SM_CYSCREEN, SW_HIDE, SW_SHOW, SW_SHOWNOACTIVATE,
+    SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SetForegroundWindow, SetWindowDisplayAffinity,
+    SetWindowPos, ShowWindow, WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WM_HOTKEY,
 };
 
 /// A window handle that can cross threads (HWNDs are plain numbers).
@@ -94,6 +94,34 @@ pub fn set_border(h: Hwnd, [r, g, b]: [u8; 3]) {
             (&raw const c).cast(),
             std::mem::size_of_val(&c) as u32,
         );
+    }
+}
+
+/// Returns the current cursor position in physical screen pixels.
+pub fn cursor_pos() -> Option<(i32, i32)> {
+    let mut pt = POINT::default();
+    // SAFETY: read-only cursor query.
+    unsafe { GetCursorPos(&mut pt).ok().map(|()| (pt.x, pt.y)) }
+}
+
+/// Returns `(left, top, right, bottom)` in physical screen pixels, using DWM extended bounds.
+pub fn window_rect(h: Hwnd) -> Option<(i32, i32, i32, i32)> {
+    let mut r = RECT::default();
+    // SAFETY: read-only bounds query on our own window.
+    unsafe {
+        if DwmGetWindowAttribute(
+            h.raw(),
+            DWMWA_EXTENDED_FRAME_BOUNDS,
+            (&raw mut r).cast(),
+            std::mem::size_of_val(&r) as u32,
+        )
+        .is_ok()
+            || GetWindowRect(h.raw(), &mut r).is_ok()
+        {
+            Some((r.left, r.top, r.right, r.bottom))
+        } else {
+            None
+        }
     }
 }
 

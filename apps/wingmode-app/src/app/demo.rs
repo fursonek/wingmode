@@ -261,6 +261,18 @@ impl WingmodeApp {
                 self.task.clear();
                 self.typed.clear();
                 self.recents.clear();
+                self.idle_pinned = false;
+                self.idle_hover = false;
+                self.focus_task = false;
+                self.hide_after_first = true;
+            }
+            "idle-hover" => {
+                self.panel = Panel::None;
+                self.task.clear();
+                self.typed.clear();
+                self.recents.clear();
+                self.idle_pinned = true;
+                self.idle_hover = true;
             }
             "flying" => {
                 self.panel = Panel::None;
@@ -278,6 +290,7 @@ impl WingmodeApp {
                 self.task.clear();
                 self.typed.clear();
                 self.recall = Some(1);
+                self.idle_pinned = true;
             }
             w if w.starts_with("welcome") => {
                 self.panel = Panel::Welcome;
