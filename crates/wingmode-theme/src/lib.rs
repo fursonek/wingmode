@@ -18,28 +18,28 @@ impl Rgb {
 pub mod night {
     use super::Rgb;
 
-    /// Page ground.
-    pub const SURFACE_100: Rgb = Rgb::hex(0x07090d);
-    /// Raised panels: command bar, review card, flight log.
-    pub const SURFACE_200: Rgb = Rgb::hex(0x0f131a);
-    /// Sunken fills: kbd keys, the current log row, hover.
-    pub const SURFACE_300: Rgb = Rgb::hex(0x181e28);
-    /// Hairlines and the HUD dot grid.
-    pub const LINE: Rgb = Rgb::hex(0x222a37);
+    /// Page ground (Aero Liquid deep night).
+    pub const SURFACE_100: Rgb = Rgb::hex(0x090d16);
+    /// Raised panels: settings window, review card, history.
+    pub const SURFACE_200: Rgb = Rgb::hex(0x0e121c);
+    /// Elevated cards, inputs, hover fills.
+    pub const SURFACE_300: Rgb = Rgb::hex(0x161c2b);
+    /// Subtle glass hairlines.
+    pub const LINE: Rgb = Rgb::hex(0x242d40);
     /// Borders of controls a person must find.
-    pub const LINE_STRONG: Rgb = Rgb::hex(0x5d6879);
-    pub const INK: Rgb = Rgb::hex(0xf2f5f9);
-    pub const INK_MUTED: Rgb = Rgb::hex(0x8b95a7);
-    pub const ON_INK: Rgb = Rgb::hex(0x07090d);
+    pub const LINE_STRONG: Rgb = Rgb::hex(0x4c586e);
+    pub const INK: Rgb = Rgb::hex(0xf3f6fb);
+    pub const INK_MUTED: Rgb = Rgb::hex(0x94a3b8);
+    pub const ON_INK: Rgb = Rgb::hex(0x090d16);
     /// The one signal: Wingmode has control.
     pub const VOLT: Rgb = Rgb::hex(0xc8ff3d);
-    pub const ON_SIGNAL: Rgb = Rgb::hex(0x07090d);
-    /// Second state (You have control) and the flight path.
-    pub const ICE: Rgb = Rgb::hex(0xa8d8ff);
-    pub const ON_ICE: Rgb = Rgb::hex(0x07090d);
+    pub const ON_SIGNAL: Rgb = Rgb::hex(0x090d16);
+    /// Second state (listening / hold / focus) and the flight path.
+    pub const ICE: Rgb = Rgb::hex(0x7dd3fc);
+    pub const ON_ICE: Rgb = Rgb::hex(0x090d16);
     /// Permanent actions only, always with a word.
-    pub const DANGER: Rgb = Rgb::hex(0xff6b4a);
-    pub const ON_DANGER: Rgb = Rgb::hex(0x07090d);
+    pub const DANGER: Rgb = Rgb::hex(0xff6b5f);
+    pub const ON_DANGER: Rgb = Rgb::hex(0x090d16);
 }
 
 /// Sizes in logical pixels.

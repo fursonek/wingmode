@@ -158,9 +158,15 @@ mod tests {
         let pm = mark(100);
         let at = |x: u32, y: u32| pm.pixel(x, y).unwrap().demultiply();
         let lead = at(20, 20);
-        assert_eq!((lead.red(), lead.green(), lead.blue()), (0xf2, 0xf5, 0xf9));
+        assert_eq!(
+            (lead.red(), lead.green(), lead.blue()),
+            (night::INK.0, night::INK.1, night::INK.2)
+        );
         let wing = at(65, 65);
-        assert_eq!((wing.red(), wing.green(), wing.blue()), (0xc8, 0xff, 0x3d));
+        assert_eq!(
+            (wing.red(), wing.green(), wing.blue()),
+            (night::VOLT.0, night::VOLT.1, night::VOLT.2)
+        );
         // Just outside the wingman's tip: knocked out.
         assert_eq!(at(32, 32).alpha(), 0);
     }

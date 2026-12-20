@@ -325,7 +325,7 @@ pub fn segmented(
     painter.rect(
         rect,
         CornerRadius::same(255),
-        SURFACE_300,
+        SURFACE_100,
         Stroke::new(1.0, LINE),
         StrokeKind::Inside,
     );
@@ -428,7 +428,7 @@ pub fn stepper(ui: &mut Ui, v: &mut u32, range: std::ops::RangeInclusive<u32>) -
         };
         p.rect(
             rect,
-            CornerRadius::same(7),
+            CornerRadius::same(255),
             lerp_color(SURFACE_300, LINE, h),
             Stroke::new(1.0, LINE),
             StrokeKind::Inside,
@@ -472,7 +472,7 @@ pub fn kbd(ui: &mut Ui, text: &str) {
     let p = ui.painter();
     p.rect(
         rect,
-        CornerRadius::same(6),
+        CornerRadius::same(8),
         SURFACE_300,
         Stroke::new(1.0, LINE),
         StrokeKind::Inside,
@@ -626,11 +626,7 @@ pub fn section_caption(ui: &mut Ui, text: &str, color: Color32) {
 }
 
 pub fn heading(ui: &mut Ui, text: &str) {
-    ui.label(
-        egui::RichText::new(text.to_uppercase())
-            .font(display_font(13.0))
-            .color(INK),
-    );
+    ui.label(egui::RichText::new(text).font(sans_bold(15.5)).color(INK));
 }
 
 pub fn readout(ui: &mut Ui, text: &str) {
@@ -700,7 +696,7 @@ pub fn field(ui: &mut Ui, edit: egui::TextEdit<'_>) -> Response {
         egui::epaint::RectShape::new(
             r.rect,
             CornerRadius::same(10),
-            SURFACE_300,
+            SURFACE_100,
             Stroke::new(1.0 + t * 0.5, stroke),
             StrokeKind::Inside,
         ),
