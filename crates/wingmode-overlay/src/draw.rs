@@ -3,7 +3,8 @@
 
 use ab_glyph::{Font, FontRef, PxScale, ScaleFont, point};
 use tiny_skia::{
-    Color, FillRule, LineCap, Paint, PathBuilder, Pixmap, Stroke, StrokeDash, Transform,
+    Color, FillRule, GradientStop, LineCap, LinearGradient, Paint, PathBuilder, Pixmap, Point,
+    RadialGradient, SpreadMode, Stroke, Transform,
 };
 use wingmode_theme::{Rgb, calls, fonts, night};
 
@@ -140,25 +141,30 @@ fn ellipsize(s: &str, max_chars: usize) -> String {
     out
 }
 
-/// The four volt corner brackets, with a dark outline so they read on light screens too.
+/// The four architectural corner brackets: slender volt hairlines with a subtle dark halo so
+/// they stay legible on bright wallpapers without feeling heavy.
 fn brackets(pm: &mut Pixmap, s: f32) {
     let (w, h) = (pm.width() as f32, pm.height() as f32);
     let inset = 10.0 * s;
-    let arm = 40.0 * s;
+    let arm = 26.0 * s;
     let corners = [
         (inset, inset, 1.0, 1.0),
         (w - inset, inset, -1.0, 1.0),
         (inset, h - inset, 1.0, -1.0),
         (w - inset, h - inset, -1.0, -1.0),
     ];
-    for (outline, c, width) in [
-        (true, night::SURFACE_100, 7.0 * s),
-        (false, night::VOLT, 4.0 * s),
+    for (outline, c, width, a) in [
+        (true, night::SURFACE_100, 4.2 * s, 0.38),
+        (false, night::VOLT, 2.0 * s, 0.94),
     ] {
-        let p = paint(c, if outline { 0.7 } else { 1.0 });
+        let p = paint(c, a);
         let stroke = Stroke {
             width,
-            line_cap: LineCap::Square,
+            line_cap: if outline {
+                LineCap::Round
+            } else {
+                LineCap::Square
+            },
             ..Stroke::default()
         };
         for (x, y, dx, dy) in corners {
@@ -173,6 +179,230 @@ fn brackets(pm: &mut Pixmap, s: f32) {
     }
 }
 
+/// Draws a circle centered at `(cx, cy)` with radius `r`.
+fn circle(pm: &mut Pixmap, cx: f32, cy: f32, r: f32, c: Rgb, alpha: f32) {
+    if let Some(path) = rounded(cx - r, cy - r, r * 2.0, r * 2.0, r) {
+        pm.fill_path(
+            &path,
+            &paint(c, alpha),
+            FillRule::Winding,
+            Transform::identity(),
+            None,
+        );
+    }
+}
+
+/// Smooth soft radial glow with zero concentric banding rings.
+fn radial_glow(pm: &mut Pixmap, cx: f32, cy: f32, r: f32, c: Rgb, peak_alpha: f32) {
+    let stops = vec![
+        GradientStop::new(0.0, color(c, peak_alpha)),
+        GradientStop::new(0.32, color(c, peak_alpha * 0.56)),
+        GradientStop::new(0.62, color(c, peak_alpha * 0.18)),
+        GradientStop::new(0.85, color(c, peak_alpha * 0.04)),
+        GradientStop::new(1.0, color(c, 0.0)),
+    ];
+    let Some(shader) = RadialGradient::new(
+        Point::from_xy(cx, cy),
+        0.0,
+        Point::from_xy(cx, cy),
+        r,
+        stops,
+        SpreadMode::Pad,
+        Transform::identity(),
+    ) else {
+        return;
+    };
+    let p = Paint {
+        shader,
+        anti_alias: true,
+        ..Paint::default()
+    };
+    if let Some(path) = rounded(cx - r, cy - r, r * 2.0, r * 2.0, r) {
+        pm.fill_path(&path, &p, FillRule::Winding, Transform::identity(), None);
+    }
+}
+
+/// Builds a smooth organic multi-lobed rosette path (high-resolution Catmull-free curve).
+fn rosette_path(cx: f32, cy: f32, base_r: f32, phase: f32) -> Option<tiny_skia::Path> {
+    const STEPS: usize = 128;
+    let mut pb = PathBuilder::new();
+    for i in 0..STEPS {
+        let t = i as f32 / STEPS as f32 * std::f32::consts::TAU;
+        let lobe = 0.085 * (7.0 * t + phase).cos() + 0.025 * (3.0 * t - phase * 0.6).sin();
+        let r = base_r * (1.0 + lobe);
+        let x = cx + t.cos() * r;
+        let y = cy + t.sin() * r;
+        if i == 0 {
+            pb.move_to(x, y);
+        } else {
+            pb.line_to(x, y);
+        }
+    }
+    pb.close();
+    pb.finish()
+}
+
+/// Draws a sculpted luminous organic rosette emblem with Wingmode's two-dart mark inside.
+/// Designed to sit cleanly in front of (and just kissing) the top edge of the capsule.
+fn emblem_orb(pm: &mut Pixmap, kind: Badge, cx: f32, cy: f32, s: f32, pulse_on: bool) {
+    let outer_r = 18.0 * s;
+    let core_r = 13.0 * s;
+    let intensity = if pulse_on { 1.0 } else { 0.68 };
+
+    let (aura, hi, mid, deep, core_fill, lead, wing) = match kind {
+        Badge::Agent => (
+            night::VOLT,
+            Rgb(224, 255, 130),
+            night::VOLT,
+            Rgb(92, 148, 12),
+            Some(night::SURFACE_100),
+            night::INK,
+            night::VOLT,
+        ),
+        Badge::Hold => (
+            night::ICE,
+            Rgb(218, 240, 255),
+            Rgb(132, 198, 255),
+            Rgb(48, 110, 184),
+            Some(night::SURFACE_100),
+            night::INK,
+            night::ICE,
+        ),
+        Badge::You => (
+            night::ICE,
+            Rgb(232, 246, 255),
+            Rgb(142, 206, 255),
+            Rgb(58, 124, 204),
+            None,
+            night::SURFACE_100,
+            night::SURFACE_200,
+        ),
+    };
+
+    // Smooth atmospheric bloom behind the rosette (no stepped rings).
+    radial_glow(pm, cx, cy, outer_r * 2.55, aura, 0.34 * intensity);
+    // Subtle soft contact shadow grounding the emblem over the capsule edge.
+    radial_glow(
+        pm,
+        cx,
+        cy + 4.5 * s,
+        outer_r * 1.15,
+        night::SURFACE_100,
+        0.38,
+    );
+
+    // Sculpted 7-lobe organic rosette shaded diagonally like liquid glass.
+    let phase = if pulse_on { 0.15 } else { 0.6 };
+    if let Some(rosette) = rosette_path(cx, cy, outer_r, phase) {
+        let stops = vec![
+            GradientStop::new(0.0, color(hi, 0.98 * intensity + 0.02)),
+            GradientStop::new(0.48, color(mid, 0.96)),
+            GradientStop::new(1.0, color(deep, 0.98)),
+        ];
+        if let Some(shader) = LinearGradient::new(
+            Point::from_xy(cx - outer_r, cy - outer_r),
+            Point::from_xy(cx + outer_r, cy + outer_r),
+            stops,
+            SpreadMode::Pad,
+            Transform::identity(),
+        ) {
+            let p = Paint {
+                shader,
+                anti_alias: true,
+                ..Paint::default()
+            };
+            pm.fill_path(&rosette, &p, FillRule::Winding, Transform::identity(), None);
+        }
+
+        // Top-left luminous specular sheen inside the rosette.
+        let spec_stops = vec![
+            GradientStop::new(0.0, color(night::INK, 0.42)),
+            GradientStop::new(0.55, color(night::INK, 0.08)),
+            GradientStop::new(1.0, color(night::INK, 0.0)),
+        ];
+        if let Some(spec) = RadialGradient::new(
+            Point::from_xy(cx - outer_r * 0.32, cy - outer_r * 0.38),
+            0.0,
+            Point::from_xy(cx - outer_r * 0.32, cy - outer_r * 0.38),
+            outer_r * 0.95,
+            spec_stops,
+            SpreadMode::Pad,
+            Transform::identity(),
+        ) {
+            let p = Paint {
+                shader: spec,
+                anti_alias: true,
+                ..Paint::default()
+            };
+            pm.fill_path(&rosette, &p, FillRule::Winding, Transform::identity(), None);
+        }
+
+        // Whisper-thin luminous edge highlight.
+        let rim = Stroke {
+            width: 0.75 * s,
+            ..Stroke::default()
+        };
+        pm.stroke_path(
+            &rosette,
+            &paint(night::INK, 0.24),
+            &rim,
+            Transform::identity(),
+            None,
+        );
+    }
+
+    // Obsidian glass inner core for Agent/Hold so the white+accent two-dart mark pops crisply.
+    if let Some(core) = core_fill
+        && let Some(path) = rounded(cx - core_r, cy - core_r, core_r * 2.0, core_r * 2.0, core_r)
+    {
+        let core_stops = vec![
+            GradientStop::new(0.0, color(night::SURFACE_300, 0.98)),
+            GradientStop::new(0.55, color(core, 0.98)),
+            GradientStop::new(1.0, color(Rgb(3, 4, 7), 1.0)),
+        ];
+        if let Some(shader) = LinearGradient::new(
+            Point::from_xy(cx - core_r, cy - core_r),
+            Point::from_xy(cx + core_r, cy + core_r),
+            core_stops,
+            SpreadMode::Pad,
+            Transform::identity(),
+        ) {
+            let p = Paint {
+                shader,
+                anti_alias: true,
+                ..Paint::default()
+            };
+            pm.fill_path(&path, &p, FillRule::Winding, Transform::identity(), None);
+        }
+        let inner_rim = Stroke {
+            width: 0.8 * s,
+            ..Stroke::default()
+        };
+        pm.stroke_path(
+            &path,
+            &paint(night::INK, 0.14),
+            &inner_rim,
+            Transform::identity(),
+            None,
+        );
+    }
+
+    // Crisp two-dart Wingmode mark centered inside the emblem.
+    let mark_size = if core_fill.is_some() {
+        15.0 * s
+    } else {
+        17.0 * s
+    };
+    crate::mark::draw_mark(
+        pm,
+        cx - mark_size / 2.0,
+        cy - mark_size / 2.0,
+        mark_size,
+        lead,
+        wing,
+    );
+}
+
 /// Badge kinds, after `wm-control`.
 #[derive(Clone, Copy)]
 enum Badge {
@@ -181,139 +411,174 @@ enum Badge {
     You,
 }
 
-/// Draws the control badge centred at `cx`, top at `y`. Returns its bottom edge.
-fn badge(pm: &mut Pixmap, kind: Badge, cx: f32, y: f32, s: f32, dot_on: bool) -> f32 {
-    let text = Text::new(fonts::MONO_SEMIBOLD, 12.0 * s, 0.12);
-    let words = match kind {
-        Badge::Agent => calls::AGENT,
-        Badge::Hold => calls::HOLD,
-        Badge::You => calls::YOU,
-    }
-    .to_uppercase();
-    let (pad, dot, gap, height) = (12.0 * s, 7.0 * s, 8.0 * s, 30.0 * s);
-    let width = pad + dot + gap + text.width(&words) + pad;
+struct Capsule<'a> {
+    kind: Badge,
+    label: &'a str,
+    detail: Option<&'a str>,
+    cx: f32,
+    y: f32,
+    scale: f32,
+    dot_on: bool,
+}
+
+/// Draws a single frosted obsidian capsule pill centered at `cx`, top at `y`.
+fn capsule(pm: &mut Pixmap, spec: Capsule<'_>) -> f32 {
+    let Capsule {
+        kind,
+        label,
+        detail,
+        cx,
+        y,
+        scale: s,
+        dot_on,
+    } = spec;
+    let label_text = Text::new(fonts::SANS_SEMIBOLD, 12.5 * s, 0.0);
+    let detail_text = Text::new(fonts::SANS_REGULAR, 12.0 * s, 0.0);
+    let detail_clean = detail
+        .map(str::trim)
+        .filter(|d| !d.is_empty())
+        .map(|d| ellipsize(d, 40));
+
+    let height = 28.0 * s;
+    let pad_l = 12.0 * s;
+    let pad_r = if matches!(kind, Badge::You) {
+        12.0 * s
+    } else {
+        6.0 * s
+    };
+    let dot = 6.0 * s;
+    let gap = 7.0 * s;
+    let sep_gap = if detail_clean.is_some() {
+        14.0 * s
+    } else {
+        0.0
+    };
+    let detail_w = detail_clean
+        .as_deref()
+        .map(|d| detail_text.width(d))
+        .unwrap_or(0.0);
+    let stop_zone = if matches!(kind, Badge::You) {
+        0.0
+    } else {
+        24.0 * s
+    };
+
+    let width =
+        pad_l + dot + gap + label_text.width(label) + sep_gap + detail_w + stop_zone + pad_r;
     let x = (cx - width / 2.0).round();
-    let Some(pill) = rounded(x, y, width, height, height / 2.0) else {
-        return y + height;
+
+    let accent = match kind {
+        Badge::Agent => night::VOLT,
+        Badge::Hold | Badge::You => night::ICE,
     };
-    let (fill, ink) = match kind {
-        Badge::Agent => (night::VOLT, night::ON_SIGNAL),
-        Badge::You => (night::ICE, night::ON_ICE),
-        Badge::Hold => (night::SURFACE_200, night::INK),
-    };
-    if matches!(kind, Badge::Agent) {
-        // The night glow: a few soft volt rings behind the pill.
-        for i in 1..=4 {
-            let g = i as f32 * 3.0 * s;
-            if let Some(ring) = rounded(
-                x - g,
-                y - g,
-                width + 2.0 * g,
-                height + 2.0 * g,
-                height / 2.0 + g,
-            ) {
-                pm.fill_path(
-                    &ring,
-                    &paint(night::VOLT, 0.07),
-                    FillRule::Winding,
-                    Transform::identity(),
-                    None,
-                );
-            }
-        }
-    }
-    pm.fill_path(
-        &pill,
-        &paint(
-            fill,
-            if matches!(kind, Badge::Hold) {
-                0.94
-            } else {
-                1.0
-            },
-        ),
-        FillRule::Winding,
-        Transform::identity(),
-        None,
-    );
-    if matches!(kind, Badge::Hold) {
-        let stroke = Stroke {
-            width: 1.0 * s,
-            dash: StrokeDash::new(vec![4.0 * s, 3.0 * s], 0.0),
-            ..Stroke::default()
-        };
-        pm.stroke_path(
-            &pill,
-            &paint(night::LINE_STRONG, 1.0),
-            &stroke,
-            Transform::identity(),
-            None,
-        );
-    }
-    let dot_x = x + pad;
-    let dot_y = y + (height - dot) / 2.0;
-    if let Some(d) = rounded(dot_x, dot_y, dot, dot, dot / 2.0) {
-        if matches!(kind, Badge::Hold) {
-            let stroke = Stroke {
-                width: 1.5 * s,
-                ..Stroke::default()
-            };
-            pm.stroke_path(&d, &paint(ink, 1.0), &stroke, Transform::identity(), None);
-        } else {
-            let a = if dot_on { 1.0 } else { 0.2 };
+
+    // Soft feathered drop shadow (multi-step ultra-low alpha so no hard halo edge).
+    for i in (1..=6).rev() {
+        let t = i as f32 / 6.0;
+        let expand = t * 7.5 * s;
+        let dy = (1.5 + t * 3.5) * s;
+        let a = 0.055 * (1.0 - t * 0.45);
+        if let Some(sh) = rounded(
+            x - expand,
+            y + dy - expand * 0.55,
+            width + expand * 2.0,
+            height + expand * 1.15,
+            (height + expand * 1.15) / 2.0,
+        ) {
             pm.fill_path(
-                &d,
-                &paint(ink, a),
+                &sh,
+                &paint(night::SURFACE_100, a),
                 FillRule::Winding,
                 Transform::identity(),
                 None,
             );
         }
     }
-    let baseline = y + (height + text.cap_height()) / 2.0;
-    text.draw(pm, &words, dot_x + dot + gap, baseline.round(), ink, 1.0);
-    y + height
-}
 
-/// A readout chip under the badge: "WP 02 · Opening Notepad" or a hold question.
-fn chip(pm: &mut Pixmap, lead: Option<&str>, body: &str, cx: f32, y: f32, s: f32) {
-    let text = Text::new(fonts::MONO_REGULAR, 13.0 * s, 0.0);
-    let lead_text = Text::new(fonts::MONO_SEMIBOLD, 13.0 * s, 0.0);
-    let body = ellipsize(body, 72);
-    let sep = "  ";
-    let lead_w = lead
-        .map(|l| lead_text.width(l) + text.width(sep))
-        .unwrap_or(0.0);
-    let (pad_x, height) = (14.0 * s, 32.0 * s);
-    let width = pad_x + lead_w + text.width(&body) + pad_x;
-    let x = (cx - width / 2.0).round();
-    if let Some(r) = rounded(x, y, width, height, 10.0 * s) {
+    // Frosted dark obsidian capsule surface + crisp hairline rim.
+    if let Some(pill) = rounded(x, y, width, height, height / 2.0) {
         pm.fill_path(
-            &r,
-            &paint(night::SURFACE_200, 0.92),
+            &pill,
+            &paint(night::SURFACE_200, 0.90),
             FillRule::Winding,
             Transform::identity(),
             None,
         );
-        let stroke = Stroke {
+        let rim = Stroke {
             width: 1.0 * s,
             ..Stroke::default()
         };
         pm.stroke_path(
-            &r,
-            &paint(night::LINE, 1.0),
-            &stroke,
+            &pill,
+            &paint(
+                match kind {
+                    Badge::Agent => night::VOLT,
+                    Badge::Hold => night::ICE,
+                    Badge::You => night::LINE_STRONG,
+                },
+                if matches!(kind, Badge::You) {
+                    0.85
+                } else {
+                    0.36
+                },
+            ),
+            &rim,
             Transform::identity(),
             None,
         );
     }
-    let baseline = (y + (height + text.cap_height()) / 2.0).round();
-    let mut pen = x + pad_x;
-    if let Some(l) = lead {
-        lead_text.draw(pm, l, pen, baseline, night::VOLT, 1.0);
-        pen += lead_w;
+
+    // Status dot.
+    let dot_x = x + pad_l;
+    let dot_cy = y + height / 2.0;
+    if matches!(kind, Badge::Hold) {
+        if let Some(d) = rounded(dot_x, dot_cy - dot / 2.0, dot, dot, dot / 2.0) {
+            let st = Stroke {
+                width: 1.4 * s,
+                ..Stroke::default()
+            };
+            pm.stroke_path(&d, &paint(accent, 0.95), &st, Transform::identity(), None);
+        }
+    } else {
+        let a = if dot_on || matches!(kind, Badge::You) {
+            1.0
+        } else {
+            0.35
+        };
+        circle(pm, dot_x + dot / 2.0, dot_cy, dot / 2.0, accent, a);
     }
-    text.draw(pm, &body, pen, baseline, night::INK, 1.0);
+
+    let mut pen = dot_x + dot + gap;
+    let base_label = (y + (height + label_text.cap_height()) / 2.0).round();
+    label_text.draw(pm, label, pen, base_label, night::INK, 1.0);
+    pen += label_text.width(label);
+
+    if let Some(d) = &detail_clean {
+        let mid_x = pen + sep_gap * 0.5;
+        circle(pm, mid_x, dot_cy, 1.2 * s, night::INK_MUTED, 0.7);
+        pen += sep_gap;
+        let base_detail = (y + (height + detail_text.cap_height()) / 2.0).round();
+        detail_text.draw(pm, d, pen, base_detail, night::INK_MUTED, 1.0);
+    }
+
+    // Iconic circular stop indicator (mirrors the clean pill silhouette).
+    if !matches!(kind, Badge::You) {
+        let btn_r = 9.0 * s;
+        let btn_cx = x + width - pad_r - btn_r;
+        circle(pm, btn_cx, dot_cy, btn_r, night::INK, 0.92);
+        let sq = 6.2 * s;
+        if let Some(stop_sq) = rounded(btn_cx - sq / 2.0, dot_cy - sq / 2.0, sq, sq, 1.4 * s) {
+            pm.fill_path(
+                &stop_sq,
+                &paint(night::SURFACE_100, 1.0),
+                FillRule::Winding,
+                Transform::identity(),
+                None,
+            );
+        }
+    }
+
+    y + height
 }
 
 /// Renders `state` for a monitor of `w`×`h` physical pixels at DPI `scale`.
@@ -325,26 +590,59 @@ pub fn render(state: &OverlayState, w: u32, h: u32, scale: f32, dot_on: bool) ->
     let mut pm = Pixmap::new(w.max(1), h.max(1))?;
     let s = scale.max(0.5);
     let cx = w as f32 / 2.0;
-    let top = 18.0 * s;
+    let orb_cy = 34.0 * s;
+    let capsule_y = 53.0 * s;
     match state {
         OverlayState::Hidden => {}
         OverlayState::Agent { waypoint } => {
             brackets(&mut pm, s);
-            let bottom = badge(&mut pm, Badge::Agent, cx, top, s, dot_on);
-            if let Some(wp) = waypoint {
-                let (lead, body) = match wp.split_once(" · ") {
-                    Some((l, b)) if l.starts_with("WP ") => (Some(l), b),
-                    _ => (None, wp.as_str()),
-                };
-                chip(&mut pm, lead, body, cx, bottom + 10.0 * s, s);
-            }
+            let detail = waypoint.as_deref().map(|wp| match wp.split_once(" · ") {
+                Some((l, b)) if l.starts_with("WP ") => b,
+                _ => wp,
+            });
+            capsule(
+                &mut pm,
+                Capsule {
+                    kind: Badge::Agent,
+                    label: "Flying",
+                    detail,
+                    cx,
+                    y: capsule_y,
+                    scale: s,
+                    dot_on,
+                },
+            );
+            emblem_orb(&mut pm, Badge::Agent, cx, orb_cy, s, dot_on);
         }
         OverlayState::Hold { question } => {
-            let bottom = badge(&mut pm, Badge::Hold, cx, top, s, true);
-            chip(&mut pm, None, question, cx, bottom + 10.0 * s, s);
+            capsule(
+                &mut pm,
+                Capsule {
+                    kind: Badge::Hold,
+                    label: "Holding",
+                    detail: Some(question.as_str()),
+                    cx,
+                    y: capsule_y,
+                    scale: s,
+                    dot_on: true,
+                },
+            );
+            emblem_orb(&mut pm, Badge::Hold, cx, orb_cy, s, dot_on);
         }
         OverlayState::You => {
-            badge(&mut pm, Badge::You, cx, top, s, true);
+            capsule(
+                &mut pm,
+                Capsule {
+                    kind: Badge::You,
+                    label: calls::YOU,
+                    detail: None,
+                    cx,
+                    y: capsule_y,
+                    scale: s,
+                    dot_on: true,
+                },
+            );
+            emblem_orb(&mut pm, Badge::You, cx, orb_cy, s, true);
         }
     }
     Some(pm)
@@ -376,12 +674,14 @@ mod tests {
             true,
         )
         .unwrap();
-        // Top-left bracket arm: volt.
-        assert_eq!(px(&pm, 30, 10), [0xc8, 0xff, 0x3d, 0xff]);
+        // Top-left bracket arm: volt tinted over dark halo.
+        let b = px(&pm, 30, 10);
+        assert!(b[1] > 200 && b[3] > 220, "expected volt bracket, got {b:?}");
         // The middle of the screen stays fully transparent: the desktop shows through.
         assert_eq!(px(&pm, 400, 400)[3], 0);
-        // The badge is drawn at the top centre.
-        assert!(px(&pm, 400, 33)[3] > 200);
+        // The emblem orb + pill are drawn at the top centre.
+        assert!(px(&pm, 400, 34)[3] > 200);
+        assert!(px(&pm, 400, 66)[3] > 200);
     }
 
     #[test]

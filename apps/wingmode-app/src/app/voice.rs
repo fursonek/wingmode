@@ -282,6 +282,37 @@ impl WingmodeApp {
         self.voice.install = Some(i);
     }
 
+    /// Compact 12-bar live waveform for the floating Listening capsule.
+    pub(super) fn mini_waveform(&self, ui: &mut egui::Ui, width: f32) {
+        let (rect, _) = ui.allocate_exact_size(vec2(width, 20.0), egui::Sense::hover());
+        let p = ui.painter();
+        let now = ui.input(|i| i.time) as f32;
+        let y = rect.center().y;
+        const MINI: usize = 12;
+        let step = rect.width() / MINI as f32;
+        let n = self.voice.levels.len();
+        for i in 0..MINI {
+            let raw = if i + n >= MINI {
+                self.voice.levels[i + n - MINI]
+            } else {
+                0.0
+            };
+            let idle = if reduced() {
+                0.22
+            } else {
+                0.16 + 0.10 * (now * 4.5 + i as f32 * 0.65).sin().abs()
+            };
+            let level = raw.max(idle);
+            let h = 3.0 + level * 14.0;
+            let x = rect.left() + step * (i as f32 + 0.5);
+            let fade = 0.40 + 0.60 * (i as f32 / (MINI - 1) as f32);
+            p.line_segment(
+                [Pos2::new(x, y - h / 2.0), Pos2::new(x, y + h / 2.0)],
+                Stroke::new((step * 0.48).clamp(1.6, 2.4), alpha(ICE, fade)),
+            );
+        }
+    }
+
     /// Where the task field was: what the microphone hears, then "Writing it down".
     pub(super) fn voice_strip(&mut self, ui: &mut egui::Ui) {
         let (rect, _) =

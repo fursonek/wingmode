@@ -189,6 +189,28 @@ pub fn place_top(h: Hwnd, area: wingmode_core::Rect, margin: i32) {
     }
 }
 
+/// Resizes `h` in physical pixels while keeping its horizontal center and top edge anchored.
+pub fn resize_centered(h: Hwnd, phys_w: i32, phys_h: i32) {
+    // SAFETY: reads and resizes our own window atomically with a single SetWindowPos.
+    unsafe {
+        let mut r = RECT::default();
+        if GetWindowRect(h.raw(), &mut r).is_err() {
+            return;
+        }
+        let cx = r.left + (r.right - r.left) / 2;
+        let x = cx - phys_w / 2;
+        let _ = SetWindowPos(
+            h.raw(),
+            None,
+            x,
+            r.top,
+            phys_w,
+            phys_h,
+            SWP_NOZORDER | SWP_NOACTIVATE,
+        );
+    }
+}
+
 /// Windows' "Animation effects" switch (Settings, Accessibility, Visual effects).
 pub fn animations_enabled() -> bool {
     use windows::Win32::UI::WindowsAndMessaging::{

@@ -256,6 +256,16 @@ impl WingmodeApp {
                     Some(Fix::RunLive),
                 ));
             }
+            "idle" => {
+                self.panel = Panel::None;
+                self.task.clear();
+                self.typed.clear();
+                self.recents.clear();
+            }
+            "flying" => {
+                self.panel = Panel::None;
+                self.demo_flying = true;
+            }
             "settings" => self.panel = Panel::Settings,
             w if w.starts_with("voice") => self.demo_voice(w),
             "history" => {

@@ -1,6 +1,5 @@
-//! The command bar, the Preview/Fly switch and the recent tasks under an empty bar.
-
-use std::sync::atomic::Ordering;
+//! The floating bar: shrinks into a minimal capsule when listening or flying, expands cleanly
+//! for typing and panels.
 
 use eframe::egui::{
     self, Align, Color32, Id, Key, Layout, Margin, Modifiers, Pos2, Rect, Sense, vec2,
@@ -13,6 +12,13 @@ use crate::widgets::*;
 const TASK_ID: &str = "task-field";
 
 impl WingmodeApp {
+    /// True when the bar should collapse into a compact floating capsule.
+    pub(super) fn compact_pill(&self) -> bool {
+        self.panel == Panel::None
+            && self.hold.is_none()
+            && (self.voice.listening() || self.voice.transcribing() || self.flying())
+    }
+
     pub(super) fn command_bar(&mut self, ui: &mut egui::Ui) {
         let now = ui.input(|i| i.time);
         let ctrl_m = ui.input_mut(|i| i.consume_key(Modifiers::CTRL, Key::M));
@@ -22,31 +28,37 @@ impl WingmodeApp {
             let ctx = ui.ctx().clone();
             self.toggle_voice(&ctx);
         }
-        let frame = egui::Frame::new().inner_margin(Margin::symmetric(12, 0));
+
+        if self.compact_pill() {
+            if self.voice.listening() || self.voice.transcribing() {
+                self.listening_pill(ui);
+            } else {
+                self.flying_pill(ui, now);
+            }
+            return;
+        }
+
+        let frame = egui::Frame::new().inner_margin(Margin::symmetric(11, 0));
         frame.show(ui, |ui| {
             ui.set_height(super::BAR_HEIGHT);
             ui.set_width(ui.available_width());
             ui.horizontal_centered(|ui| {
-                self.mark(ui);
+                self.mark(ui, 20.0, self.voice.listening());
                 ui.add_space(4.0);
 
                 let flying = self.flying();
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.spacing_mut().item_spacing.x = 6.0;
+                    ui.spacing_mut().item_spacing.x = 4.0;
                     let open = self.panel == Panel::Settings;
                     if icon_button(ui, open, "Settings", draw_settings).clicked() {
                         let p = if open { Panel::None } else { Panel::Settings };
                         self.set_panel(now, p);
                     }
                     if flying {
-                        ui.add_space(2.0);
-                        if small_button(ui, "Stop", ButtonStyle::Secondary)
-                            .on_hover_text("Take the controls back (Esc twice, anywhere)")
-                            .clicked()
-                        {
+                        if stop_circle(ui, "Stop (Esc twice, anywhere)").clicked() {
                             self.stop_flight();
                         }
-                        ui.add_space(4.0);
+                        ui.add_space(2.0);
                         if self.hold.is_some() {
                             badge(ui, BadgeKind::Hold);
                         } else {
@@ -63,22 +75,25 @@ impl WingmodeApp {
                             }
                         }
                         self.mic_button(ui);
-                        ui.add_space(4.0);
-                        // How to summon it while empty; how to go once there is a task.
-                        if self.voice.listening() {
-                            kbd(ui, "Enter");
-                        } else if self.task.trim().is_empty() {
-                            let registered = self.shortcut.registered.load(Ordering::SeqCst);
-                            if registered {
-                                kbd(ui, "Ctrl Space");
+                        if !self.task.trim().is_empty() && !self.voice.listening() {
+                            if send_circle(
+                                ui,
+                                if self.settings.live {
+                                    "Fly (Enter)"
+                                } else {
+                                    "Preview (Enter)"
+                                },
+                            )
+                            .clicked()
+                            {
+                                let ctx = ui.ctx().clone();
+                                self.start(&ctx);
                             }
                         } else {
-                            kbd(ui, "Enter");
+                            self.mode_toggle(ui);
                         }
-                        ui.add_space(2.0);
-                        self.mode_toggle(ui);
                     }
-                    ui.add_space(8.0);
+                    ui.add_space(6.0);
                     if self.voice.listening() || self.voice.transcribing() {
                         self.voice_strip(ui);
                     } else {
@@ -89,28 +104,106 @@ impl WingmodeApp {
         });
     }
 
-    /// The mark doubles as the drag handle; it glows while Wingmode has control.
-    fn mark(&self, ui: &mut egui::Ui) {
-        let (r, resp) = ui.allocate_exact_size(vec2(24.0, 24.0), Sense::click_and_drag());
-        let t = ui.ctx().animate_bool_with_time(
-            Id::unique("mark-glow"),
-            self.flying() && self.hold.is_none(),
-            0.3,
-        );
+    /// Ultra-clean SkyDive-style capsule while the microphone is open.
+    fn listening_pill(&mut self, ui: &mut egui::Ui) {
+        let frame = egui::Frame::new().inner_margin(Margin::symmetric(8, 0));
+        frame.show(ui, |ui| {
+            ui.set_height(super::PILL_HEIGHT);
+            ui.set_width(ui.available_width());
+            ui.horizontal_centered(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                self.mark(ui, 19.0, true);
+                if self.voice.transcribing() {
+                    spinner(ui, ICE);
+                    ui.label(
+                        egui::RichText::new("Transcribing")
+                            .font(sans_bold(13.0))
+                            .color(INK),
+                    );
+                    return;
+                }
+                ui.label(
+                    egui::RichText::new("Listening")
+                        .font(sans_bold(13.0))
+                        .color(INK),
+                );
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    if stop_circle(ui, "Done speaking (Enter) · Esc cancels").clicked() {
+                        let ctx = ui.ctx().clone();
+                        self.toggle_voice(&ctx);
+                    }
+                    self.mini_waveform(ui, 50.0);
+                });
+            });
+        });
+    }
+
+    /// Minimal floating capsule while Wingmode flies; click to expand the flight log.
+    fn flying_pill(&mut self, ui: &mut egui::Ui, now: f64) {
+        let frame = egui::Frame::new().inner_margin(Margin::symmetric(8, 0));
+        frame.show(ui, |ui| {
+            ui.set_height(super::PILL_HEIGHT);
+            ui.set_width(ui.available_width());
+            ui.horizontal_centered(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                self.mark(ui, 19.0, false);
+                let label = self
+                    .log
+                    .waypoints
+                    .last()
+                    .map(|w| w.text.as_str())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("Flying");
+                let text = ui.add(
+                    egui::Label::new(egui::RichText::new(label).font(sans_bold(13.0)).color(INK))
+                        .truncate()
+                        .sense(Sense::click()),
+                );
+                if text.clicked() {
+                    self.set_panel(now, Panel::Log);
+                }
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 3.0;
+                    if stop_circle(ui, "Stop (Esc twice, anywhere)").clicked() {
+                        self.stop_flight();
+                    }
+                    if icon_button(ui, false, "Show flight log", draw_log_dot).clicked() {
+                        self.set_panel(now, Panel::Log);
+                    }
+                });
+            });
+        });
+    }
+
+    /// The mark doubles as the drag handle; it glows with volt (flying) or ice (listening).
+    fn mark(&self, ui: &mut egui::Ui, size: f32, ice_glow: bool) {
+        let (r, resp) =
+            ui.allocate_exact_size(vec2(size + 2.0, size + 2.0), Sense::click_and_drag());
+        let active = ice_glow || (self.flying() && self.hold.is_none());
+        let t = ui
+            .ctx()
+            .animate_bool_with_time(Id::unique("mark-glow"), active, 0.25);
         if t > 0.0 {
+            let glow = if ice_glow { ICE } else { VOLT };
             let time = ui.input(|i| i.time) as f32;
-            let breath = 0.5 - 0.5 * (time * std::f32::consts::TAU / 1.6).cos();
-            for i in 1..=5 {
+            let breath = if reduced() {
+                0.5
+            } else {
+                0.5 - 0.5 * (time * std::f32::consts::TAU / 1.6).cos()
+            };
+            for i in 1..=4 {
                 ui.painter().circle_filled(
                     r.center(),
-                    8.0 + i as f32 * (1.6 + breath),
-                    alpha(VOLT, t * 0.035),
+                    size * 0.36 + i as f32 * (1.8 + breath * 1.1),
+                    alpha(glow, t * 0.05),
                 );
             }
         }
+        let img_rect = Rect::from_center_size(r.center(), vec2(size, size));
         ui.painter().image(
             self.mark.id(),
-            r,
+            img_rect,
             Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
             Color32::WHITE,
         );
@@ -150,12 +243,12 @@ impl WingmodeApp {
         let now = ui.input(|i| i.time);
         let hint = match &self.voice.hint {
             Some((h, until)) if *until > now => h.clone(),
-            _ => "Tell Wingmode what to do".to_owned(),
+            _ => "Ask Wingmode".to_owned(),
         };
         let edit = egui::TextEdit::singleline(&mut self.task)
             .id(id)
-            .hint_text(egui::RichText::new(hint).font(sans(15.0)).color(INK_MUTED))
-            .font(sans(15.0))
+            .hint_text(egui::RichText::new(hint).font(sans(14.0)).color(INK_MUTED))
+            .font(sans(14.0))
             .text_color(if flying { INK_MUTED } else { INK })
             .frame(egui::Frame::NONE)
             .align(egui::Align2::LEFT_CENTER)
@@ -181,8 +274,8 @@ impl WingmodeApp {
     fn mode_toggle(&mut self, ui: &mut egui::Ui) {
         let mut i = usize::from(self.settings.live);
         let tips = [
-            "Preview: plan and show the steps, touch nothing",
-            "Fly: Wingmode moves the mouse and types. Press Esc twice to take over.",
+            "Preview: plan only, touch nothing",
+            "Fly: Wingmode acts. Press Esc twice to stop.",
         ];
         if segmented(ui, Id::unique("mode"), &["PREVIEW", "FLY"], &mut i, &tips) {
             self.settings.live = i == 1;
@@ -209,10 +302,10 @@ impl WingmodeApp {
         let mut picked = None;
         egui::Frame::new()
             .inner_margin(Margin {
-                left: 10,
-                right: 10,
-                top: 8,
-                bottom: 10,
+                left: 8,
+                right: 8,
+                top: 6,
+                bottom: 8,
             })
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
@@ -221,7 +314,7 @@ impl WingmodeApp {
                     section_caption(ui, "Recent", INK_MUTED);
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         ui.add_space(10.0);
-                        readout(ui, "↑ ↓ to pick · Enter to fly");
+                        readout(ui, "↑ ↓ · Enter");
                     });
                 });
                 ui.add_space(2.0);
@@ -229,7 +322,6 @@ impl WingmodeApp {
                 ui.spacing_mut().interact_size.y = 20.0;
                 let now = ui.input(|i| i.time) as f32;
                 for (i, task) in shown.iter().enumerate() {
-                    // Rows arrive one after another.
                     let age = now - self.panel_since as f32 - i as f32 * 0.03;
                     ui.scope(|ui| {
                         ui.multiply_opacity(arrival(ui, age, arrive()));
@@ -239,7 +331,7 @@ impl WingmodeApp {
                                 ui.add(
                                     egui::Label::new(
                                         egui::RichText::new(task)
-                                            .font(sans(14.0))
+                                            .font(sans(13.5))
                                             .color(if selected { INK } else { INK_MUTED }),
                                     )
                                     .truncate(),

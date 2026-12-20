@@ -179,7 +179,7 @@ impl WingmodeApp {
         let testing = self.key_test.is_some();
         ui.horizontal(|ui| {
             let hint = match &self.key {
-                Some(k) => format!("Stored · {}  ·  paste a new one to replace it", mask(k)),
+                Some(k) => format!("Stored · {} · paste to replace", mask(k)),
                 None if env_key() => "Using ANTHROPIC_API_KEY from the environment".into(),
                 None => "Paste your key from platform.claude.com".into(),
             };

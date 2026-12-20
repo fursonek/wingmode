@@ -177,14 +177,14 @@ fn button_sized(ui: &mut Ui, text: &str, style: ButtonStyle, height: f32) -> Res
     resp
 }
 
-/// A painted square icon button (32 px). `draw` paints the glyph in the given ink.
+/// A painted square icon button (26 px). `draw` paints the glyph in the given ink.
 pub fn icon_button(
     ui: &mut Ui,
     active: bool,
     tip: &str,
     draw: impl FnOnce(&egui::Painter, Rect, Color32, f32),
 ) -> Response {
-    let (rect, resp) = ui.allocate_exact_size(vec2(28.0, 28.0), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(vec2(26.0, 26.0), Sense::click());
     let resp = resp
         .on_hover_text(tip)
         .on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -194,10 +194,56 @@ pub fn icon_button(
         quick(),
     ));
     let painter = ui.painter();
-    painter.rect_filled(rect, CornerRadius::same(8), alpha(SURFACE_300, h));
+    painter.rect_filled(rect, CornerRadius::same(13), alpha(SURFACE_300, h));
     draw(painter, rect, lerp_color(INK_MUTED, INK, h), h);
-    focus_ring(ui, &resp, rect, 8);
+    focus_ring(ui, &resp, rect, 13);
     resp
+}
+
+/// Iconic circular stop control: bright disk with a dark rounded square inside.
+pub fn stop_circle(ui: &mut Ui, tip: &str) -> Response {
+    let (rect, resp) = ui.allocate_exact_size(vec2(24.0, 24.0), Sense::click());
+    let resp = resp
+        .on_hover_text(tip)
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    let h = hover_t(ui, &resp);
+    let p_t = press_t(ui, &resp);
+    let r = 10.5 - p_t * 0.8 + h * 0.5;
+    let p = ui.painter();
+    p.circle_filled(rect.center(), r, lerp_color(INK, Color32::WHITE, h));
+    let sq = Rect::from_center_size(rect.center(), vec2(7.0, 7.0));
+    p.rect_filled(sq, CornerRadius::same(2), SURFACE_100);
+    focus_ring(ui, &resp, rect, 12);
+    resp
+}
+
+/// Compact circular send arrow shown when the task field has text.
+pub fn send_circle(ui: &mut Ui, tip: &str) -> Response {
+    let (rect, resp) = ui.allocate_exact_size(vec2(24.0, 24.0), Sense::click());
+    let resp = resp
+        .on_hover_text(tip)
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    let h = hover_t(ui, &resp);
+    let p_t = press_t(ui, &resp);
+    let r = 10.5 - p_t * 0.8 + h * 0.5;
+    let p = ui.painter();
+    let c = rect.center();
+    p.circle_filled(c, r, lerp_color(INK, Color32::WHITE, h));
+    let st = Stroke::new(1.7, SURFACE_100);
+    p.line_segment([c + vec2(0.0, 3.8), c + vec2(0.0, -3.5)], st);
+    p.line_segment([c + vec2(-3.2, -0.5), c + vec2(0.0, -3.6)], st);
+    p.line_segment([c + vec2(3.2, -0.5), c + vec2(0.0, -3.6)], st);
+    focus_ring(ui, &resp, rect, 12);
+    resp
+}
+
+/// Minimal chevron-down / expand glyph for opening the flight log from the compact pill.
+pub fn draw_log_dot(p: &egui::Painter, rect: Rect, ink: Color32, t: f32) {
+    let c = rect.center();
+    let dy = t * 0.8;
+    let st = Stroke::new(1.5, ink);
+    p.line_segment([c + vec2(-4.0, -1.5 + dy), c + vec2(0.0, 2.2 + dy)], st);
+    p.line_segment([c + vec2(4.0, -1.5 + dy), c + vec2(0.0, 2.2 + dy)], st);
 }
 
 /// Three slider rails; the knobs slide when it is hovered or open.
@@ -264,13 +310,13 @@ pub fn segmented(
     selected: &mut usize,
     tips: &[&str],
 ) -> bool {
-    let font = mono_bold(10.0);
+    let font = mono_bold(9.5);
     let galleys: Vec<_> = labels
         .iter()
-        .map(|l| ui.fonts_mut(|f| f.layout_job(tracked(l, font.clone(), INK, 1.0))))
+        .map(|l| ui.fonts_mut(|f| f.layout_job(tracked(l, font.clone(), INK, 0.8))))
         .collect();
-    let pad = vec2(9.0, 5.0);
-    let inner = 3.0;
+    let pad = vec2(7.5, 4.0);
+    let inner = 2.0;
     let widths: Vec<f32> = galleys.iter().map(|g| g.size().x + 2.0 * pad.x).collect();
     let h = galleys[0].size().y + 2.0 * pad.y;
     let size = vec2(widths.iter().sum::<f32>() + 2.0 * inner, h + 2.0 * inner);
@@ -447,17 +493,15 @@ pub enum BadgeKind {
     Hold,
 }
 
-/// The control badge (`wm-control`): a HUD caption in a pill that says who is flying. Wingmode's
-/// badge breathes while it has control.
+/// Compact frosted status pill shown inside the expanded bar.
 pub fn badge(ui: &mut Ui, kind: BadgeKind) {
-    let (words, fill, ink) = match kind {
-        BadgeKind::Agent => (wingmode_theme::calls::AGENT, VOLT, ON_SIGNAL),
-        BadgeKind::You => (wingmode_theme::calls::YOU, ICE, ON_ICE),
-        BadgeKind::Hold => (wingmode_theme::calls::HOLD, Color32::TRANSPARENT, INK),
+    let (words, accent) = match kind {
+        BadgeKind::Agent => ("FLYING", VOLT),
+        BadgeKind::You => ("YOURS", ICE),
+        BadgeKind::Hold => ("HOLDING", ICE),
     };
-    let galley =
-        ui.fonts_mut(|f| f.layout_job(tracked(&words.to_uppercase(), mono_bold(10.0), ink, 1.2)));
-    let size = vec2(10.0 + 7.0 + 7.0 + galley.size().x + 10.0, 24.0);
+    let galley = ui.fonts_mut(|f| f.layout_job(tracked(words, mono_bold(9.5), INK, 1.0)));
+    let size = vec2(9.0 + 6.0 + 6.0 + galley.size().x + 9.0, 22.0);
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
     let time = ui.input(|i| i.time) as f32;
     let breath = if reduced() {
@@ -466,55 +510,42 @@ pub fn badge(ui: &mut Ui, kind: BadgeKind) {
         0.5 - 0.5 * (time * TAU / 1.6).cos()
     };
     let p = ui.painter();
-    if kind == BadgeKind::Agent {
-        for i in 1..=4 {
-            let g = i as f32 * (2.0 + breath * 1.4);
-            p.rect_filled(
-                rect.expand(g),
-                CornerRadius::same(255),
-                Color32::from_rgba_unmultiplied(200, 255, 61, (10.0 + breath * 8.0) as u8),
-            );
-        }
-        if !reduced() {
-            ui.ctx().request_repaint();
-        }
-    }
-    p.rect_filled(rect, CornerRadius::same(255), fill);
-    if kind == BadgeKind::Hold {
-        p.rect_stroke(
-            rect,
-            CornerRadius::same(255),
-            Stroke::new(1.0, ICE),
-            StrokeKind::Inside,
-        );
-    }
-    let dot = Pos2::new(rect.left() + 10.0 + 3.5, rect.center().y);
+    p.rect_filled(rect, CornerRadius::same(255), SURFACE_300);
+    p.rect_stroke(
+        rect,
+        CornerRadius::same(255),
+        Stroke::new(1.0, alpha(accent, 0.45)),
+        StrokeKind::Inside,
+    );
+    let dot = Pos2::new(rect.left() + 9.0 + 3.0, rect.center().y);
     match kind {
         BadgeKind::Hold => {
-            // A slow ice ping: waiting on the person.
             let ping = (time / 1.8).fract();
             p.circle_stroke(
                 dot,
-                3.0 + ping * 5.0,
-                Stroke::new(1.2, alpha(ICE, 1.0 - ping)),
+                2.6 + ping * 4.2,
+                Stroke::new(1.1, alpha(ICE, 0.9 * (1.0 - ping))),
             );
-            p.circle_filled(dot, 3.0, ICE);
+            p.circle_filled(dot, 2.6, ICE);
             ui.ctx().request_repaint();
         }
         BadgeKind::Agent => {
-            p.circle_filled(dot, 3.5, alpha(ink, 0.35 + 0.65 * breath));
+            p.circle_filled(dot, 2.8, alpha(accent, 0.4 + 0.6 * breath));
+            if !reduced() {
+                ui.ctx().request_repaint();
+            }
         }
         BadgeKind::You => {
-            p.circle_filled(dot, 3.5, ink);
+            p.circle_filled(dot, 2.8, accent);
         }
     }
     p.galley(
         Pos2::new(
-            rect.left() + 10.0 + 7.0 + 7.0,
+            rect.left() + 9.0 + 6.0 + 6.0,
             rect.center().y - galley.size().y / 2.0,
         ),
         galley,
-        ink,
+        INK,
     );
 }
 

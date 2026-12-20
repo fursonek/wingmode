@@ -18,7 +18,7 @@ use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-use eframe::egui::{self, Color32, Key, Stroke, TextureHandle, vec2};
+use eframe::egui::{self, Color32, Key, Stroke, TextureHandle};
 use wingmode_config::{Secret, mask};
 use wingmode_flightlog::{FlightDetail, FlightRow, Store};
 use wingmode_overlay::Overlay;
@@ -33,12 +33,16 @@ use crate::tray::{self, TrayCmd};
 use crate::widgets::*;
 use crate::win::{self, Hwnd, Shortcut};
 
-/// Logical width of the window.
-pub const WIDTH: f32 = 560.0;
-pub const BAR_HEIGHT: f32 = 48.0;
-const LOG_MAX_HEIGHT: f32 = 220.0;
+/// Logical dimensions across the morphing bar states.
+pub const WIDTH: f32 = 428.0;
+pub const WIDTH_PANEL: f32 = 480.0;
+pub const WIDTH_LISTENING: f32 = 212.0;
+pub const WIDTH_FLYING: f32 = 256.0;
+pub const BAR_HEIGHT: f32 = 42.0;
+pub const PILL_HEIGHT: f32 = 38.0;
+const LOG_MAX_HEIGHT: f32 = 210.0;
 /// Pixels between the top of the screen and the bar.
-const TOP_MARGIN: i32 = 10;
+const TOP_MARGIN: i32 = 12;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Panel {
@@ -135,7 +139,8 @@ pub struct WingmodeApp {
     copied_at: Option<Instant>,
     focus_task: bool,
     focus_cancel: bool,
-    /// The height last asked of the window.
+    /// The size last asked of the window (logical pixels).
+    width: f32,
     height: f32,
     border: [u8; 3],
     was_focused: bool,
@@ -175,7 +180,11 @@ impl WingmodeApp {
             win::place_top(hwnd, area, TOP_MARGIN);
         } else {
             if launch.background {
-                win::place_top(hwnd, wingmode_core::Rect::new(-32_000, -32_000, 560, 48), 0);
+                win::place_top(
+                    hwnd,
+                    wingmode_core::Rect::new(-32_000, -32_000, WIDTH as i32, BAR_HEIGHT as i32),
+                    0,
+                );
             } else {
                 win::place_top(hwnd, win::primary_area(), TOP_MARGIN);
             }
@@ -249,6 +258,7 @@ impl WingmodeApp {
             copied_at: None,
             focus_task: true,
             focus_cancel: false,
+            width: WIDTH,
             height: 0.0,
             border: rgb(LINE_STRONG),
             was_focused: false,
@@ -330,7 +340,14 @@ impl WingmodeApp {
         self.recents.retain(|r| r != &task);
         self.recents.insert(0, task.clone());
         self.copied_at = None;
-        self.set_panel(now, Panel::Log);
+        self.set_panel(
+            now,
+            if self.settings.live {
+                Panel::None
+            } else {
+                Panel::Log
+            },
+        );
         let c = ctx.clone();
         let repaint: Arc<dyn Fn() + Send + Sync> = Arc::new(move || c.request_repaint());
         self.flight = Some(flight::start(
@@ -619,14 +636,15 @@ impl WingmodeApp {
         }
     }
 
-    /// The window border says who has control: volt while Wingmode flies, ice at a hold.
+    /// The window border says who has control: volt while Wingmode flies, ice when listening
+    /// or holding, subtle hairline when idle.
     fn update_border(&mut self) {
-        let want = if self.hold.is_some() {
+        let want = if self.hold.is_some() || self.voice.listening() || self.voice.transcribing() {
             rgb(ICE)
         } else if self.flying() {
             rgb(VOLT)
         } else {
-            rgb(LINE_STRONG)
+            rgb(LINE)
         };
         if want != self.border {
             self.border = want;
@@ -786,14 +804,28 @@ impl eframe::App for WingmodeApp {
         }
 
         ui.spacing_mut().item_spacing.y = 0.0;
+        let below = self.below();
+        let want_w = if self.compact_pill() {
+            if self.voice.listening() || self.voice.transcribing() {
+                WIDTH_LISTENING
+            } else {
+                WIDTH_FLYING
+            }
+        } else if !matches!(below, Below::Nothing | Below::Recents) {
+            WIDTH_PANEL
+        } else {
+            WIDTH
+        };
+        let w = ctx
+            .animate_value_with_time(egui::Id::unique("window-width"), want_w, motion(0.18))
+            .round();
         let inner = ui.vertical(|ui| {
-            ui.set_width(WIDTH);
+            ui.set_width(w);
             self.command_bar(ui);
-            let below = self.below();
             if below != Below::Nothing {
                 self.seam(ui);
             }
-            ui.spacing_mut().item_spacing.y = 8.0;
+            ui.spacing_mut().item_spacing.y = 7.0;
             ui.scope(|ui| {
                 let age = (now - self.panel_since) as f32;
                 ui.multiply_opacity(arrival(ui, age, arrive()));
@@ -810,14 +842,25 @@ impl eframe::App for WingmodeApp {
             });
         });
 
-        // Ease the window to the height of what it shows.
-        let want = inner.response.rect.height().ceil().max(BAR_HEIGHT);
-        let eased =
-            ctx.animate_value_with_time(egui::Id::unique("window-height"), want, motion(0.16));
-        let h = eased.round();
-        if (h - self.height).abs() >= 1.0 {
+        // Ease the window symmetrically around its horizontal center.
+        let min_h = if self.compact_pill() {
+            PILL_HEIGHT
+        } else {
+            BAR_HEIGHT
+        };
+        let want_h = inner.response.rect.height().ceil().max(min_h);
+        let h = ctx
+            .animate_value_with_time(egui::Id::unique("window-height"), want_h, motion(0.16))
+            .round();
+        if (h - self.height).abs() >= 1.0 || (w - self.width).abs() >= 1.0 {
+            self.width = w;
             self.height = h;
-            ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(vec2(WIDTH, h)));
+            let ppp = ctx.pixels_per_point();
+            win::resize_centered(
+                self.hwnd,
+                (w * ppp).round() as i32,
+                (h * ppp).round() as i32,
+            );
         }
     }
 }

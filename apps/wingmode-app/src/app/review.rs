@@ -123,7 +123,7 @@ impl WingmodeApp {
                     answer = Some(HoldAnswer::Cancel);
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    readout(ui, "answer with your own click or key");
+                    readout(ui, "your click or key");
                 });
             });
         });

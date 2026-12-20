@@ -20,9 +20,7 @@ pub const INK: Color32 = c(night::INK);
 pub const INK_MUTED: Color32 = c(night::INK_MUTED);
 pub const ON_INK: Color32 = c(night::ON_INK);
 pub const VOLT: Color32 = c(night::VOLT);
-pub const ON_SIGNAL: Color32 = c(night::ON_SIGNAL);
 pub const ICE: Color32 = c(night::ICE);
-pub const ON_ICE: Color32 = c(night::ON_ICE);
 pub const DANGER: Color32 = c(night::DANGER);
 pub const ON_DANGER: Color32 = c(night::ON_DANGER);
 
@@ -142,8 +140,8 @@ pub fn install(ctx: &egui::Context) {
             (TextStyle::Small, sans(12.0)),
         ]
         .into();
-        s.spacing.item_spacing = egui::vec2(8.0, 8.0);
-        s.spacing.button_padding = egui::vec2(16.0, 9.0);
-        s.spacing.interact_size.y = 30.0;
+        s.spacing.item_spacing = egui::vec2(7.0, 7.0);
+        s.spacing.button_padding = egui::vec2(14.0, 8.0);
+        s.spacing.interact_size.y = 28.0;
     });
 }
