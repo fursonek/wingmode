@@ -47,6 +47,59 @@ pub enum TierPolicy {
     Both,
 }
 
+/// Desktop shells powered by Chromium/Electron whose accessibility trees are frequently sparse
+/// or truncated on toolbars/tabs, so `TierPolicy::Auto` should attach a screenshot.
+const SHELL_APPS: &[&str] = &[
+    "code.exe",
+    "cursor.exe",
+    "discord.exe",
+    "slack.exe",
+    "teams.exe",
+    "ms-teams.exe",
+    "olk.exe",
+    "spotify.exe",
+    "obsidian.exe",
+    "telegram.exe",
+    "notion.exe",
+    "figma.exe",
+];
+
+/// Most recent non-note history lines kept verbatim in the per-step prompt.
+const MAX_HISTORY_ENTRIES: usize = 40;
+/// Cap on synchronous per-action UIA re-resolution so stalled COM apps cannot freeze a batch.
+const RERUN_TREE_BUDGET: Duration = Duration::from_millis(1200);
+/// Brief pause after clicking an input field in real flights so slow apps accept focus before Ctrl+A.
+const TYPE_FOCUS_SETTLE: Duration = Duration::from_millis(45);
+
+fn needs_screenshot_app(app: &str) -> bool {
+    let lower = app.to_ascii_lowercase();
+    wingmode_safety::lists::BROWSERS.contains(&lower.as_str())
+        || SHELL_APPS.contains(&lower.as_str())
+}
+
+/// Keeps every `note` line (remembered facts) plus the most recent `max_entries` action/feedback
+/// lines so long flights stay within budget without forgetting earlier findings.
+fn compact_history(history: &[String], max_entries: usize) -> Vec<String> {
+    if history.len() <= max_entries {
+        return history.to_vec();
+    }
+    let split = history.len().saturating_sub(max_entries);
+    let mut out = Vec::new();
+    let mut omitted = 0usize;
+    for line in &history[..split] {
+        if line.starts_with("note ") {
+            out.push(line.clone());
+        } else {
+            omitted += 1;
+        }
+    }
+    if omitted > 0 {
+        out.push(format!("({omitted} earlier actions omitted)"));
+    }
+    out.extend_from_slice(&history[split..]);
+    out
+}
+
 impl TierPolicy {
     /// `WINGMODE_TIER=auto|pixels|tree|both`, default `auto`.
     pub fn from_env() -> Self {
@@ -61,13 +114,13 @@ impl TierPolicy {
     /// `(send the screenshot, send the tree, tier name for the log)`.
     fn pick(self, snap: &UiSnapshot) -> (bool, bool, &'static str) {
         let has_tree = !snap.elements.is_empty();
-        let browser = wingmode_safety::lists::BROWSERS.contains(&snap.app.as_str());
+        let web_shell = needs_screenshot_app(&snap.app);
         match self {
             _ if !has_tree => (true, false, "pixels"),
             Self::Pixels => (true, false, "pixels"),
             Self::Tree => (false, true, "tree"),
             Self::Both => (true, true, "tree+pixels"),
-            Self::Auto if snap.is_rich() && !browser => (false, true, "tree"),
+            Self::Auto if snap.is_rich() && !snap.truncated && !web_shell => (false, true, "tree"),
             Self::Auto => (true, true, "tree+pixels"),
         }
     }
@@ -242,8 +295,9 @@ impl Seen {
         if !self.stale {
             return Ok(old);
         }
-        // The screen changed since the snapshot: find the same element again.
-        let fresh = tree.snapshot(budget)?;
+        // The screen changed since the snapshot: find the same element again with a bounded timeout
+        // so a slow Chromium/Electron COM call cannot stall the step for 10 seconds.
+        let fresh = tree.snapshot(budget.min(RERUN_TREE_BUDGET))?;
         fresh.find_again(&old).cloned().ok_or_else(|| {
             Error::Stale(format!(
                 "e{id} {} \"{}\" is gone after the last action",
@@ -320,6 +374,9 @@ fn execute<I: Injector>(
             if target.is_some() {
                 input.pointer_move(at(0)?, glide)?;
                 input.click(wingmode_core::MouseButton::Left, 1)?;
+                if !matches!(glide, Motion::Instant) {
+                    std::thread::sleep(TYPE_FOCUS_SETTLE);
+                }
                 // Typing into a field means filling it, not appending to whatever a search
                 // box still holds; into a document, it means writing at its end, not where
                 // the click happened to land.
@@ -327,6 +384,10 @@ fn execute<I: Injector>(
                 match role {
                     Some("edit" | "combobox") => {
                         input.key(&Chord::new(vec![Modifier::Ctrl], Key::Char('a')))?;
+                        if text.is_empty() {
+                            input.key(&Chord::new(vec![], Key::Backspace))?;
+                            return Ok(None);
+                        }
                     }
                     Some("document") => {
                         input.key(&Chord::new(vec![Modifier::Ctrl], Key::End))?;
@@ -334,7 +395,9 @@ fn execute<I: Injector>(
                     _ => {}
                 }
             }
-            input.type_text(text)?;
+            if !text.is_empty() {
+                input.type_text(text)?;
+            }
         }
         Action::Key(chord) => input.key(chord)?,
         Action::Scroll {
@@ -896,6 +959,7 @@ where
             let encode = t.elapsed();
             let tree_text = send_tree.then(|| snap.compact());
 
+            let prompt_history = compact_history(&c.history, MAX_HISTORY_ENTRIES);
             let req = PlanRequest {
                 system: prompt::SYSTEM.to_string(),
                 user: prompt::user_message(
@@ -907,7 +971,7 @@ where
                         tree: tree_text.as_deref(),
                         board: &board(&opts.earlier, &c.tasks),
                     },
-                    &c.history,
+                    &prompt_history,
                 ),
                 image_jpeg: img.as_ref().map(|i| i.jpeg.clone()),
                 max_tokens: opts.max_tokens,
@@ -1626,10 +1690,14 @@ mod tests {
         assert_eq!(provider.1.lock().unwrap().len(), 1, "the planner was asked");
     }
 
-    /// Writes "key tab", then thinks for 300 ms before the rest.
-    struct Slow;
+    /// Writes "key tab", then waits until `gate` is notified (or dropped if cancelled).
+    struct GatedStream {
+        gate: Arc<tokio::sync::Notify>,
+        dropped: Arc<std::sync::atomic::AtomicBool>,
+        completed: Arc<std::sync::atomic::AtomicBool>,
+    }
 
-    impl Provider for Slow {
+    impl Provider for GatedStream {
         async fn plan(&self, _: &PlanRequest) -> Result<PlanReply> {
             unreachable!("a live flight streams")
         }
@@ -1639,8 +1707,17 @@ mod tests {
             _: &PlanRequest,
             on_line: &(dyn Fn(&str) + Sync),
         ) -> Result<PlanReply> {
+            struct DropFlag(Arc<std::sync::atomic::AtomicBool>);
+            impl Drop for DropFlag {
+                fn drop(&mut self) {
+                    self.0.store(true, std::sync::atomic::Ordering::SeqCst);
+                }
+            }
+            let _flag = DropFlag(self.dropped.clone());
             on_line("key tab");
-            tokio::time::sleep(Duration::from_millis(300)).await;
+            self.gate.notified().await;
+            self.completed
+                .store(true, std::sync::atomic::Ordering::SeqCst);
             on_line("done");
             Ok(PlanReply {
                 text: "key tab\ndone".into(),
@@ -1649,9 +1726,12 @@ mod tests {
         }
     }
 
-    /// Records when each key went down.
+    /// Records keys pressed and optionally notifies a gate when the first key arrives.
     #[derive(Default)]
-    struct Timed(Vec<Instant>);
+    struct Timed {
+        keys: Vec<Instant>,
+        on_key: Option<Arc<tokio::sync::Notify>>,
+    }
 
     impl Injector for Timed {
         fn pointer_move(&mut self, _: Point, _: Motion) -> Result<()> {
@@ -1670,7 +1750,10 @@ mod tests {
             Ok(())
         }
         fn key(&mut self, _: &Chord) -> Result<()> {
-            self.0.push(Instant::now());
+            self.keys.push(Instant::now());
+            if let Some(n) = &self.on_key {
+                n.notify_one();
+            }
             Ok(())
         }
         fn focus_window(&mut self, _: &str) -> Result<Option<String>> {
@@ -1683,32 +1766,44 @@ mod tests {
 
     #[tokio::test]
     async fn the_first_line_runs_while_the_model_still_writes() {
+        let gate = Arc::new(tokio::sync::Notify::new());
+        let dropped = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let completed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let provider = GatedStream {
+            gate: gate.clone(),
+            dropped,
+            completed: completed.clone(),
+        };
         let (mut screen, mut input, mut op) = (
             FakeScreen::new(800, 600, (0, 0)),
-            Timed::default(),
+            Timed {
+                keys: Vec::new(),
+                on_key: Some(gate),
+            },
             Op::new(true),
         );
-        let start = Instant::now();
-        let r = fly(
-            &mut screen,
-            &mut NoTree,
-            &mut input,
-            &Slow,
-            &mut op,
-            &FlightOptions {
-                tier: TierPolicy::Pixels,
-                ..opts(true)
-            },
+        // The stream blocks until `key()` notifies `gate`; if execution waited for the full
+        // reply this would time out instead of completing.
+        let r = tokio::time::timeout(
+            Duration::from_secs(5),
+            fly(
+                &mut screen,
+                &mut NoTree,
+                &mut input,
+                &provider,
+                &mut op,
+                &FlightOptions {
+                    tier: TierPolicy::Pixels,
+                    ..opts(true)
+                },
+            ),
         )
         .await
+        .expect("first line did not run before the stream finished")
         .unwrap();
         assert_eq!(r.outcome, Outcome::Done);
-        assert_eq!(input.0.len(), 1);
-        assert!(
-            input.0[0] - start < Duration::from_millis(150),
-            "the key waited for the whole reply"
-        );
-        assert!(start.elapsed() >= Duration::from_millis(300));
+        assert_eq!(input.keys.len(), 1);
+        assert!(completed.load(std::sync::atomic::Ordering::SeqCst));
     }
 
     /// Takes the controls as soon as asked twice.
@@ -1727,26 +1822,35 @@ mod tests {
 
     #[tokio::test]
     async fn taking_over_cancels_the_stream() {
+        let gate = Arc::new(tokio::sync::Notify::new());
+        let dropped = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let completed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let provider = GatedStream {
+            gate,
+            dropped: dropped.clone(),
+            completed: completed.clone(),
+        };
         let (mut screen, mut input) = (FakeScreen::new(800, 600, (0, 0)), Timed::default());
-        let start = Instant::now();
-        let r = fly(
-            &mut screen,
-            &mut NoTree,
-            &mut input,
-            &Slow,
-            &mut Impatient(0),
-            &FlightOptions {
-                tier: TierPolicy::Pixels,
-                ..opts(true)
-            },
+        let r = tokio::time::timeout(
+            Duration::from_secs(5),
+            fly(
+                &mut screen,
+                &mut NoTree,
+                &mut input,
+                &provider,
+                &mut Impatient(0),
+                &FlightOptions {
+                    tier: TierPolicy::Pixels,
+                    ..opts(true)
+                },
+            ),
         )
         .await
+        .expect("stop did not cancel the stream")
         .unwrap();
         assert_eq!(r.outcome, Outcome::Stopped);
-        assert!(
-            start.elapsed() < Duration::from_millis(250),
-            "the stream was not dropped"
-        );
+        assert!(dropped.load(std::sync::atomic::Ordering::SeqCst));
+        assert!(!completed.load(std::sync::atomic::Ordering::SeqCst));
     }
 
     struct FlippingTree(std::sync::atomic::AtomicUsize);
@@ -1904,6 +2008,35 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(r.outcome, Outcome::Done);
-        assert_eq!(input.0.len(), 1);
+        assert_eq!(input.keys.len(), 1);
+    }
+
+    #[test]
+    fn truncated_tree_and_electron_shells_attach_screenshot_in_auto() {
+        let rich = (1..=8)
+            .map(|i| el(i, "button", "Btn", i as i32 * 20))
+            .collect::<Vec<_>>();
+        let mut snap = notepad(rich.clone());
+        assert_eq!(TierPolicy::Auto.pick(&snap), (false, true, "tree"));
+
+        snap.truncated = true;
+        assert_eq!(TierPolicy::Auto.pick(&snap), (true, true, "tree+pixels"));
+
+        snap.truncated = false;
+        snap.app = "Code.exe".into();
+        assert_eq!(TierPolicy::Auto.pick(&snap), (true, true, "tree+pixels"));
+    }
+
+    #[test]
+    fn history_compaction_keeps_notes_and_recent_actions() {
+        let mut h = vec!["note \"price: 12.50\"".to_string()];
+        for i in 1..=10 {
+            h.push(format!("click e{i}"));
+        }
+        let out = compact_history(&h, 4);
+        assert_eq!(out[0], "note \"price: 12.50\"");
+        assert!(out[1].contains("6 earlier actions omitted"));
+        assert_eq!(out.last().map(String::as_str), Some("click e10"));
+        assert_eq!(out.len(), 6);
     }
 }
