@@ -12,7 +12,9 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows::Win32::System::DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VK_BACK, VK_CONTROL, VK_DOWN,
@@ -48,7 +50,7 @@ pub enum AeroEvent {
     HistoryUp,
     HistoryDown,
     ToggleMic,
-    Paste,
+    Paste(String),
     FocusChanged(bool),
     /// Hover-reveal drawer opened or collapsed automatically.
     HoverState(bool),
@@ -337,6 +339,52 @@ fn ctrl_down() -> bool {
     unsafe { (GetKeyState(VK_CONTROL.0 as i32) as u16 & 0x8000) != 0 }
 }
 
+/// Reads plain UTF-16 text from the Windows clipboard (`CF_UNICODETEXT = 13`), sanitizing
+/// line breaks/control characters for the single-line Aero command input.
+fn read_clipboard_text(hwnd: HWND) -> Option<String> {
+    const CF_UNICODETEXT: u32 = 13;
+    const MAX_CHARS: usize = 2000;
+    // SAFETY: standard OpenClipboard/GlobalLock/GlobalUnlock/CloseClipboard lifecycle on our hwnd.
+    unsafe {
+        if OpenClipboard(Some(hwnd)).is_err() {
+            return None;
+        }
+        let out = (|| {
+            let h = GetClipboardData(CF_UNICODETEXT).ok()?;
+            let mem = windows::Win32::Foundation::HGLOBAL(h.0);
+            let byte_len = GlobalSize(mem);
+            if byte_len < 2 {
+                return None;
+            }
+            let ptr = GlobalLock(mem) as *const u16;
+            if ptr.is_null() {
+                return None;
+            }
+            let max_u16 = (byte_len / 2).min(MAX_CHARS + 1);
+            let slice = std::slice::from_raw_parts(ptr, max_u16);
+            let end = slice.iter().position(|&c| c == 0).unwrap_or(slice.len());
+            let raw = String::from_utf16_lossy(&slice[..end]);
+            let _ = GlobalUnlock(mem);
+            let cleaned: String = raw
+                .chars()
+                .map(|c| {
+                    if matches!(c, '\r' | '\n' | '\t') {
+                        ' '
+                    } else {
+                        c
+                    }
+                })
+                .filter(|c| !c.is_control() && !wingmode_core::is_hidden_format_char(*c))
+                .take(MAX_CHARS)
+                .collect();
+            let trimmed = cleaned.trim();
+            (!trimmed.is_empty()).then(|| trimmed.to_string())
+        })();
+        let _ = CloseClipboard();
+        out
+    }
+}
+
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         WM_SETCURSOR => {
@@ -460,7 +508,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             } else if ctrl && vk == VK_M.0 {
                 Some(AeroEvent::ToggleMic)
             } else if ctrl && vk == VK_V.0 {
-                Some(AeroEvent::Paste)
+                read_clipboard_text(hwnd).map(AeroEvent::Paste)
             } else {
                 None
             };

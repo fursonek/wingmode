@@ -93,9 +93,13 @@ impl WingmodeApp {
                         self.toggle_voice(ctx);
                     }
                 }
-                AeroEvent::Paste => {
-                    // Best-effort clipboard read via Win32 is unnecessary if we have no clip crate;
-                    // focusing the Settings key input still uses egui's built-in clipboard.
+                AeroEvent::Paste(text) => {
+                    if self.idle_mode() {
+                        self.task.push_str(&text);
+                        self.typed = self.task.clone();
+                        self.recall = None;
+                        self.idle_pinned = true;
+                    }
                 }
                 AeroEvent::FocusChanged(focused) => {
                     self.aero_focused = focused;
