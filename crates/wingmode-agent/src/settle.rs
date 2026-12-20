@@ -56,6 +56,12 @@ pub struct Settled {
 
 /// How often a wait checks `stop`.
 const POLL: Duration = Duration::from_millis(20);
+/// Largest repeating identical region treated as a background spinner/ad rather than real progress.
+const SPINNER_MAX_AREA: u64 = 25_000;
+/// Minimum elapsed time before a repeating spinner can end the wait early.
+const SPINNER_MIN_WAIT: Duration = Duration::from_millis(550);
+/// Consecutive identical dirty regions required to classify a change as a looping spinner.
+const SPINNER_STREAK: u32 = 8;
 
 /// Waits for the screen to settle. `stop` is checked every 20 ms.
 pub fn settle<S: ScreenSource + ?Sized>(
@@ -66,6 +72,8 @@ pub fn settle<S: ScreenSource + ?Sized>(
     let start = Instant::now();
     let mut last_change = start;
     let mut changes = 0;
+    let mut last_dirty: Option<Vec<wingmode_core::Rect>> = None;
+    let mut same_dirty_streak = 0u32;
     let done = |hit_ceiling, stopped, changes| Settled {
         waited: start.elapsed(),
         changes,
@@ -105,6 +113,18 @@ pub fn settle<S: ScreenSource + ?Sized>(
                     .sum()
             };
             if area > policy.tiny {
+                if !frame.dirty.is_empty()
+                    && area < SPINNER_MAX_AREA
+                    && last_dirty.as_deref() == Some(frame.dirty.as_slice())
+                {
+                    same_dirty_streak += 1;
+                    if same_dirty_streak >= SPINNER_STREAK && since_start >= SPINNER_MIN_WAIT {
+                        return Ok(done(false, false, changes));
+                    }
+                } else {
+                    last_dirty = (!frame.dirty.is_empty()).then(|| frame.dirty.clone());
+                    same_dirty_streak = 1;
+                }
                 changes += 1;
                 last_change = Instant::now();
             }
@@ -219,5 +239,14 @@ mod tests {
         let mut s = Busy::new(Duration::from_secs(10), 10_000);
         let r = settle(&mut s, SettlePolicy::default(), || true).unwrap();
         assert!(r.stopped);
+    }
+
+    #[test]
+    fn looping_spinner_settles_before_ceiling() {
+        let mut s = Busy::new(Duration::from_secs(10), 2_400);
+        let r = settle(&mut s, SettlePolicy::default(), || false).unwrap();
+        assert!(!r.hit_ceiling);
+        assert!(r.waited >= Duration::from_millis(550), "{r:?}");
+        assert!(r.waited < Duration::from_millis(1000), "{r:?}");
     }
 }
