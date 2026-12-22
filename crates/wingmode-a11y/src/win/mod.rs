@@ -104,6 +104,8 @@ fn bool_prop(e: &IUIAutomationElement, id: UIA_PROPERTY_ID) -> bool {
 const MAX_CLIMB: usize = 5;
 /// Longest a single live question (what is under the pointer, what has the keyboard) may take.
 const PROBE_BUDGET_MS: u32 = 400;
+/// Longest the search for the pages of a window behind the front one may take.
+const PAGES_BUDGET: Duration = Duration::from_millis(400);
 
 /// Snapshots the foreground window through UI Automation. Create it on the thread that uses it
 /// (COM objects are not sent across threads).
@@ -184,26 +186,9 @@ impl UiTree for UiaTree {
         desktop::window_at(p)
     }
 
-    fn page_in(&mut self, w: &WindowInfo) -> Option<String> {
+    fn pages_in(&mut self, w: &WindowInfo) -> Vec<String> {
         self.probe_timeout();
-        // SAFETY: read-only queries on a window of another program; the condition and the
-        // elements are ours to release.
-        unsafe {
-            let root = self.auto.ElementFromHandle(HWND(w.handle as *mut _)).ok()?;
-            let document = self
-                .auto
-                .CreatePropertyCondition(
-                    UIA_ControlTypePropertyId,
-                    &VARIANT::from(UIA_DocumentControlTypeId.0),
-                )
-                .ok()?;
-            let page = root.FindFirst(TreeScope_Descendants, &document).ok()?;
-            let address = page
-                .GetCurrentPropertyValue(UIA_ValueValuePropertyId)
-                .ok()?;
-            let address = BSTR::try_from(&address).ok()?.display().to_string();
-            (!address.trim().is_empty()).then_some(address)
-        }
+        self.page_addresses(w.handle).unwrap_or_default()
     }
 
     fn try_invoke(&mut self, el: &UiElement) -> Result<bool> {
@@ -364,6 +349,45 @@ impl UiaTree {
                 let _ = a2.SetConnectionTimeout(PROBE_BUDGET_MS);
             }
         }
+    }
+
+    /// The addresses of the web pages in a browser's window. Looks through the browser's own
+    /// controls and never into a page, which may hold thousands.
+    fn page_addresses(&self, window: isize) -> windows::core::Result<Vec<String>> {
+        let t = Instant::now();
+        let mut found = Vec::new();
+        // SAFETY: read-only queries on a window of another program; the condition, the request
+        // and the elements are ours to release.
+        unsafe {
+            let request = self.auto.CreateCacheRequest()?;
+            request.AddProperty(UIA_ControlTypePropertyId)?;
+            request.AddProperty(UIA_ValueValuePropertyId)?;
+            let all = self.auto.ControlViewCondition()?;
+            let mut level = vec![self.auto.ElementFromHandle(HWND(window as *mut _))?];
+            while !level.is_empty() && t.elapsed() < PAGES_BUDGET {
+                let mut next = Vec::new();
+                for e in &level {
+                    let Ok(inside) = e.FindAllBuildCache(TreeScope_Children, &all, &request) else {
+                        continue;
+                    };
+                    for i in 0..inside.Length().unwrap_or(0) {
+                        let Ok(e) = inside.GetElement(i) else {
+                            continue;
+                        };
+                        if e.CachedControlType() != Ok(UIA_DocumentControlTypeId) {
+                            next.push(e);
+                            continue;
+                        }
+                        let address = string_prop(&e, UIA_ValueValuePropertyId).unwrap_or_default();
+                        if !address.trim().is_empty() {
+                            found.push(address);
+                        }
+                    }
+                }
+                level = next;
+            }
+        }
+        Ok(found)
     }
 
     /// Reads one live element. With `climb`, a label or icon stands for the control it sits

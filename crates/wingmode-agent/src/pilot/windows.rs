@@ -1,5 +1,7 @@
 //! The windows around the one in front: which are private, which one a click really lands in.
 
+use std::time::{Duration, Instant};
+
 use wingmode_core::{Action, Foreground, Injector, Point, Target, UiTree, WindowInfo, app_name};
 use wingmode_safety::lists::{BROWSERS, OWN_APPS};
 
@@ -7,16 +9,37 @@ use super::Operator;
 use super::cockpit::Cockpit;
 use super::seen::{Landing, Place};
 
+/// The pages in a browser's window behind the front one. Reading them takes a moment, and what
+/// is there does not change by itself.
+pub(super) struct PagesBehind {
+    handle: isize,
+    title: String,
+    /// Empty when they could not be read.
+    addresses: Vec<String>,
+    read: Instant,
+}
+
+/// How long a window whose pages could not be read is left alone.
+const ASK_AGAIN: Duration = Duration::from_secs(5);
+
+impl PagesBehind {
+    fn are_in(&self, w: &WindowInfo) -> bool {
+        self.handle == w.handle && self.title == w.title
+    }
+
+    fn is_fresh(&self) -> bool {
+        !self.addresses.is_empty() || self.read.elapsed() < ASK_AGAIN
+    }
+}
+
 impl<T: UiTree, I: Injector, O: Operator> Cockpit<'_, T, I, O> {
     /// The open windows, front first, with the private ones marked: by the app, by the title,
     /// and a browser's by the page in it.
     pub fn windows(&mut self) -> Vec<WindowInfo> {
         let mut all = self.tree.windows();
         // The window in front may go to another page while it is there.
-        self.pages.retain(|(at, title, _)| {
-            let there = |w: &WindowInfo| w.handle == *at && w.title == *title && !w.front;
-            all.iter().any(there)
-        });
+        self.pages
+            .retain(|p| p.is_fresh() && all.iter().any(|w| p.are_in(w) && !w.front));
         for w in &mut all {
             w.private = self.opts.policy.hides(&w.app, &w.title)
                 || self
@@ -26,25 +49,40 @@ impl<T: UiTree, I: Injector, O: Operator> Cockpit<'_, T, I, O> {
         all
     }
 
+    /// Whether `w` is a browser's window behind the front one, whose page is not in the
+    /// snapshot. A minimized one shows nothing, but its title does when it tells of a site the
+    /// person listed.
+    fn shows_a_page(&self, w: &WindowInfo) -> bool {
+        BROWSERS.contains(&w.app.as_str())
+            && !w.front
+            && !w.minor
+            && (!w.minimized || self.opts.policy.lists_sites())
+    }
+
     /// The address of the page in `w`, when `w` is a browser's window behind the front one and
-    /// it can be read.
+    /// it can be read. Of two pages side by side, the private one.
     fn page_behind(&mut self, w: &WindowInfo) -> Option<String> {
-        if !shows_a_page(w) {
+        if !self.shows_a_page(w) {
             return None;
         }
-        let known =
-            |(at, title, _): &&(isize, String, String)| *at == w.handle && *title == w.title;
-        if let Some((_, _, url)) = self.pages.iter().find(known) {
-            return Some(url.clone());
-        }
-        let url = self.tree.page_in(w)?;
-        self.pages.push((w.handle, w.title.clone(), url.clone()));
-        Some(url)
+        let known = self.pages.iter().position(|p| p.are_in(w));
+        let at = known.unwrap_or_else(|| {
+            self.pages.push(PagesBehind {
+                handle: w.handle,
+                title: w.title.clone(),
+                addresses: self.tree.pages_in(w),
+                read: Instant::now(),
+            });
+            self.pages.len() - 1
+        });
+        let all = &self.pages[at].addresses;
+        let private = all.iter().find(|url| self.opts.policy.hides_page(url));
+        private.or(all.first()).cloned()
     }
 
     /// Whether `w` may show a page the person listed, and nobody can tell.
     pub fn page_unknown(&mut self, w: &WindowInfo) -> bool {
-        self.opts.policy.lists_sites() && shows_a_page(w) && self.page_behind(w).is_none()
+        self.opts.policy.lists_sites() && self.shows_a_page(w) && self.page_behind(w).is_none()
     }
 
     /// The window `focus name` would bring forward: the first one with `name` in its title,
@@ -168,9 +206,4 @@ impl<T: UiTree, I: Injector, O: Operator> Cockpit<'_, T, I, O> {
             OWN_APPS.contains(&w.app.as_str()) || self.opts.policy.hides(&w.app, &w.title);
         (!w.minor || kept_out).then(|| app_name(&w.app))
     }
-}
-
-/// A browser's window behind the front one: its page is not in the snapshot.
-fn shows_a_page(w: &WindowInfo) -> bool {
-    BROWSERS.contains(&w.app.as_str()) && !w.front && !w.minor && !w.minimized
 }

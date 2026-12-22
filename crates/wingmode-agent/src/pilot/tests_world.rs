@@ -57,10 +57,10 @@ impl UiTree for Desk {
         let hit = |w: &&WindowInfo| !w.minimized && w.bounds.contains(p);
         w.windows.iter().find(hit).cloned()
     }
-    fn page_in(&mut self, w: &WindowInfo) -> Option<String> {
+    fn pages_in(&mut self, w: &WindowInfo) -> Vec<String> {
         let world = self.0.borrow();
-        let (_, url) = world.pages.iter().find(|(at, _)| *at == w.handle)?;
-        Some((*url).into())
+        let there = world.pages.iter().filter(|(at, _)| *at == w.handle);
+        there.map(|(_, url)| (*url).into()).collect()
     }
     fn element_at(&mut self, _: Point) -> Result<Option<UiElement>> {
         Ok(self.0.borrow().under.clone())

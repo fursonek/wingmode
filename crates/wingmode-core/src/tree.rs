@@ -435,10 +435,10 @@ pub trait UiTree {
         None
     }
 
-    /// The address of the web page in `w`, a browser's window that is not in front. `None`
-    /// when it cannot be read.
-    fn page_in(&mut self, _w: &WindowInfo) -> Option<String> {
-        None
+    /// The addresses of the web pages in `w`, a browser's window that is not in front: one, or
+    /// two side by side. None when they cannot be read.
+    fn pages_in(&mut self, _w: &WindowInfo) -> Vec<String> {
+        Vec::new()
     }
 
     /// Attempts to invoke/toggle `el` directly via accessibility patterns (e.g. UIA `Invoke`
@@ -476,8 +476,8 @@ impl<T: UiTree + ?Sized> UiTree for Box<T> {
     fn window_at(&mut self, p: Point) -> Option<WindowInfo> {
         (**self).window_at(p)
     }
-    fn page_in(&mut self, w: &WindowInfo) -> Option<String> {
-        (**self).page_in(w)
+    fn pages_in(&mut self, w: &WindowInfo) -> Vec<String> {
+        (**self).pages_in(w)
     }
     fn try_invoke(&mut self, el: &UiElement) -> Result<bool> {
         (**self).try_invoke(el)

@@ -11,6 +11,7 @@ use super::guard::Guard;
 use super::history::tool_result;
 use super::moves::{Aim, execute};
 use super::seen::{CLOSED_TITLE, Seen, target_of};
+use super::windows::PagesBehind;
 use super::{
     FlightEvent, FlightOptions, FlightReport, Operator, Outcome, STOP_POLL, Verdict, sleep_or_stop,
 };
@@ -59,9 +60,8 @@ pub(super) struct Cockpit<'a, T, I, O> {
     last_said: Option<(String, u32)>,
     /// What was typed as a password or a code, to keep out of the trace.
     pub secrets: Vec<String>,
-    /// The addresses of the pages in browser windows behind the front one: (window, its title,
-    /// address). Reading one takes a moment, and the page there does not change by itself.
-    pub(super) pages: Vec<(isize, String, String)>,
+    /// The pages in browser windows behind the front one.
+    pub(super) pages: Vec<PagesBehind>,
 }
 
 /// What stays from one visit of a planning program to the next.

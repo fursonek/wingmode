@@ -168,9 +168,18 @@ async fn a_listed_site_is_private_in_a_window_behind_too() {
     assert!(!model.prompt(0).contains("Your accounts"));
     assert!(desk.log().is_empty(), "{:?}", desk.log());
 
-    // Another page is as open as ever.
+    // Another page is as open as ever, unless the listed one is beside it.
     let news = beside("chrome.exe", title).with(|w| w.pages = vec![(2, "https://news.com/")]);
     assert!(look(&news, &o).masks.is_empty());
+    news.change(|w| w.pages.push((2, "https://online.mybank.com/")));
+    assert_eq!(look(&news, &o).masks, [RIGHT]);
+
+    // A minimized window shows nothing, and its title says nothing either.
+    let small = beside("chrome.exe", title).with(|w| w.windows[1].minimized = true);
+    let view = look(&small, &o);
+    assert!(view.masks.is_empty());
+    assert!(!view.windows[1].title.contains("accounts"));
+    assert_eq!(look(&small, &opts()).windows[1].title, title);
 
     // A page nobody can name is not shown either, but it can be brought forward and read.
     let dumb = beside("chrome.exe", title);
