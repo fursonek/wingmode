@@ -16,6 +16,8 @@ pub mod play;
 mod resample;
 #[cfg(feature = "engine")]
 pub mod stt;
+#[cfg(feature = "engine")]
+pub mod tts;
 
 pub use capture::{Recorder, Recording};
 pub use stt::{Parakeet, Transcript};
