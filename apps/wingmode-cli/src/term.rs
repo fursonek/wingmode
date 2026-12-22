@@ -3,6 +3,8 @@
 use std::io::IsTerminal;
 use std::sync::OnceLock;
 
+use wingmode_core::escape_untrusted_text;
+
 fn color() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none())
@@ -27,6 +29,20 @@ pub fn muted(s: &str) -> String {
 }
 pub fn danger(s: &str) -> String {
     paint((255, 107, 74), s)
+}
+
+/// Text from a model or a screen: safe to print, with its own lines, each after `indent`.
+pub fn text(s: &str, indent: &str) -> String {
+    let lines: Vec<String> = s
+        .trim()
+        .lines()
+        .map(|l| {
+            format!("{indent}{}", escape_untrusted_text(l))
+                .trim_end()
+                .to_string()
+        })
+        .collect();
+    lines.join("\n")
 }
 
 pub fn error(msg: &str) {
