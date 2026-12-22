@@ -217,6 +217,7 @@ fn write_quoted(f: &mut fmt::Formatter<'_>, s: &str) -> fmt::Result {
             '"' => f.write_str("\\\"")?,
             '\\' => f.write_str("\\\\")?,
             '\n' => f.write_str("\\n")?,
+            '\t' => f.write_str("\\t")?,
             c => write!(f, "{c}")?,
         }
     }
