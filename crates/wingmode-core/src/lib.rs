@@ -9,7 +9,7 @@ pub mod traits;
 pub mod tree;
 
 pub use action::{Action, Chord, Key, Modifier, MouseButton, RiskClass, ScrollDir, Target, TaskOp};
-pub use error::{Error, Result};
+pub use error::{Error, Result, ServiceError, Trouble};
 pub use frame::{Frame, MonitorId, MonitorInfo};
 pub use geometry::{Point, Rect};
 pub use traits::{
