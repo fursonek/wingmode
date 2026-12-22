@@ -1,6 +1,6 @@
 [package]
 name = "wingmode-overlay"
-description = "The on-screen overlay: screen brackets, the control badge and the current waypoint."
+description = "What Wingmode draws on screen: the Island and the frame while it flies."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -14,6 +14,7 @@ wingmode-theme.workspace = true
 ab_glyph.workspace = true
 tiny-skia.workspace = true
 tracing.workspace = true
+memmap2.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows = { workspace = true, features = [
