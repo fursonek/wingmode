@@ -70,3 +70,33 @@ lto = "fat"
 codegen-units = 1
 panic = "abort"
 strip = true
+
+# Network, JSON and UI plumbing waits for people and servers: small matters more than fast.
+[profile.release.package."*"]
+opt-level = "s"
+
+# What runs over every pixel, or over the 600 MB of the voice model, stays fast.
+[profile.release.package]
+ab_glyph = { opt-level = 3 }
+ab_glyph_rasterizer = { opt-level = 3 }
+epaint = { opt-level = 3 }
+fast_image_resize = { opt-level = 3 }
+jpeg-encoder = { opt-level = 3 }
+libbz2-rs-sys = { opt-level = 3 }
+memchr = { opt-level = 3 }
+sha2 = { opt-level = 3 }
+tiny-skia = { opt-level = 3 }
+tiny-skia-path = { opt-level = 3 }
+
+# A debug build has to be quick enough to fly with. Full debug information for every library
+# would take tens of gigabytes.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 2
+debug = false
+
+[profile.dev.package]
+wingmode-overlay = { opt-level = 2 }
+wingmode-vision = { opt-level = 2 }
