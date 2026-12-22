@@ -10,7 +10,9 @@ use windows::Win32::Graphics::Direct3D11::{
     D3D11_MAPPED_SUBRESOURCE, D3D11_SDK_VERSION, D3D11_TEXTURE2D_DESC, D3D11_USAGE_STAGING,
     D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D,
 };
-use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT;
+use windows::Win32::Graphics::Dxgi::Common::{
+    DXGI_FORMAT, DXGI_MODE_ROTATION_IDENTITY, DXGI_MODE_ROTATION_UNSPECIFIED,
+};
 use windows::Win32::Graphics::Dxgi::{
     CreateDXGIFactory1, DXGI_ERROR_ACCESS_LOST, DXGI_ERROR_NOT_FOUND, DXGI_ERROR_WAIT_TIMEOUT,
     DXGI_OUTDUPL_FRAME_INFO, DXGI_OUTDUPL_MOVE_RECT, IDXGIAdapter1, IDXGIFactory1, IDXGIOutput,
@@ -28,6 +30,8 @@ struct Output {
     adapter: IDXGIAdapter1,
     output: IDXGIOutput,
     info: MonitorInfo,
+    /// Shown at 90, 180 or 270 degrees.
+    turned: bool,
 }
 
 /// Enumerates every output attached to the desktop, in adapter then output order.
@@ -72,6 +76,10 @@ fn outputs() -> Result<Vec<Output>> {
                     adapter: adapter.clone(),
                     output,
                     info,
+                    turned: !matches!(
+                        desc.Rotation,
+                        DXGI_MODE_ROTATION_UNSPECIFIED | DXGI_MODE_ROTATION_IDENTITY
+                    ),
                 });
             }
         }
@@ -127,6 +135,10 @@ impl DxgiCapture {
     }
 
     fn open(out: Output) -> Result<Self> {
+        // A turned monitor is duplicated unturned; GDI gives it as people see it.
+        if out.turned {
+            return Err(Error::Capture(format!("{} is turned", out.info.name)));
+        }
         // SAFETY: COM calls with owned arguments; out-pointers point at locals.
         unsafe {
             let mut device = None;
