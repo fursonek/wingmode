@@ -21,6 +21,9 @@ pub const DENY_APPS: &[&str] = &[
     "credentialuibroker.exe",
 ];
 
+/// Wingmode's own windows: a flight must not press its own buttons or change its own rules.
+pub const OWN_APPS: &[&str] = &["wingmode-app.exe", "wingmode.exe"];
+
 /// Words in a window title or a `focus` query that point at a denied app.
 pub const DENY_WORDS: &[&str] = &[
     "1password",
