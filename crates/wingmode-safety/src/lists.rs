@@ -57,14 +57,33 @@ pub const TERMINALS: &[&str] = &[
     "mintty.exe",
     "alacritty.exe",
     "wezterm-gui.exe",
+    "wezterm.exe",
+    "hyper.exe",
+    "tabby.exe",
+    "warp.exe",
+    "kitty.exe",
+    "putty.exe",
+    "powershell_ise.exe",
+    "git-bash.exe",
+    "ubuntu.exe",
+    "far.exe",
 ];
 
-/// Where Enter or Ctrl+Enter sends a message.
-pub const MESSENGERS: &[&str] = &[
+/// Mail apps: Enter starts a new line, Ctrl+Enter or Alt+S sends.
+pub const MAIL_APPS: &[&str] = &[
     "outlook.exe",
     "olk.exe",
     "hxoutlook.exe",
     "thunderbird.exe",
+    "proton mail.exe",
+    "mailbird.exe",
+    "em client.exe",
+    "mailclient.exe",
+    "spark desktop.exe",
+];
+
+/// Chat apps: Enter sends the message.
+pub const MESSENGERS: &[&str] = &[
     "slack.exe",
     "teams.exe",
     "ms-teams.exe",
@@ -76,6 +95,22 @@ pub const MESSENGERS: &[&str] = &[
     "messenger.exe",
     "skype.exe",
     "zoom.exe",
+    "element.exe",
+    "viber.exe",
+    "line.exe",
+    "wechat.exe",
+    "weixin.exe",
+    "qq.exe",
+    "mattermost.exe",
+    "rocket.chat.exe",
+    "zulip.exe",
+    "beeper.exe",
+    "threema.exe",
+    "lync.exe",
+    "webex.exe",
+    "ciscocollabhost.exe",
+    "guilded.exe",
+    "kakaotalk.exe",
 ];
 
 /// Where Delete removes files.
@@ -86,6 +121,9 @@ pub const FILE_MANAGERS: &[&str] = &[
     "files.exe",
     "dopus.exe",
     "onecommander.exe",
+    "freecommander.exe",
+    "xyplorer.exe",
+    "doublecmd.exe",
 ];
 
 pub const BROWSERS: &[&str] = &[
@@ -96,6 +134,17 @@ pub const BROWSERS: &[&str] = &[
     "opera.exe",
     "vivaldi.exe",
     "arc.exe",
+    "chromium.exe",
+    "librewolf.exe",
+    "waterfox.exe",
+    "zen.exe",
+    "floorp.exe",
+    "thorium.exe",
+    "helium.exe",
+    "comet.exe",
+    "dia.exe",
+    "opera_gx.exe",
+    "duckduckgo.exe",
 ];
 
 /// Programs the Run dialog never starts without a hold, even by bare name.
