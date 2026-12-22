@@ -106,7 +106,20 @@ pub fn mask_rects<'a>(
     })
 }
 
+/// Rows in a JPEG block row: a band ends at a multiple of this. From quality 90 on, colour is
+/// kept at full resolution and the blocks are smaller.
+fn block(quality: u8) -> u32 {
+    if quality < 90 { 16 } else { 8 }
+}
+
+/// Rows below which another thread costs more than it saves.
+const MIN_BAND: u32 = 96;
+const MAX_BANDS: u32 = 8;
+
 /// Downscales a BGRA frame so its long edge is at most `long_edge`, then JPEG-encodes it.
+///
+/// Both are done in horizontal bands, one thread each, and the bands are joined with JPEG
+/// restart markers, so the result is one ordinary baseline picture.
 pub fn encode_for_model(frame: &Frame, long_edge: u32, quality: u8) -> Result<EncodedImage> {
     let (w, h) = fit(frame.width, frame.height, long_edge);
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get() as u32);
@@ -167,10 +180,14 @@ fn jpeg_band(
     } else {
         let src = ImageRef::new(frame.width, frame.height, &frame.data, PixelType::U8x4)
             .map_err(|e| Error::Other(format!("resize source: {e}")))?;
-        let mut dst = Image::new(w, h, PixelType::U8x4);
+        let mut dst = Image::new(w, rows, PixelType::U8x4);
+        let per_row = f64::from(frame.height) / f64::from(h);
+        let top = f64::from(band.start) * per_row;
+        let tall = (f64::from(rows) * per_row).min(f64::from(frame.height) - top);
         // Desktop alpha is not meaningful: resize the four channels independently.
         let opts = ResizeOptions::new()
             .resize_alg(ResizeAlg::Convolution(fast_image_resize::FilterType::Box))
+            .crop(0.0, top, f64::from(frame.width), tall)
             .use_alpha(false);
         Resizer::new()
             .resize(&src, &mut dst, &opts)
@@ -178,18 +195,60 @@ fn jpeg_band(
         std::borrow::Cow::Owned(dst.into_vec())
     };
 
-    let mut jpeg = Vec::with_capacity((w * h / 4) as usize);
-    let enc = jpeg_encoder::Encoder::new(&mut jpeg, quality);
-    enc.encode(&pixels, w as u16, h as u16, jpeg_encoder::ColorType::Bgra)
-        .map_err(|e| Error::Other(format!("jpeg: {e}")))?;
+    let too_big = |_| Error::Other("jpeg: the picture is too large".into());
+    let mut jpeg = Vec::with_capacity((w * rows / 4) as usize);
+    let mut enc = jpeg_encoder::Encoder::new(&mut jpeg, quality);
+    enc.set_sampling_factor(match block(quality) {
+        8 => jpeg_encoder::SamplingFactor::F_1_1,
+        _ => jpeg_encoder::SamplingFactor::F_2_2,
+    });
+    enc.set_restart_interval(restart_interval);
+    enc.encode(
+        &pixels,
+        u16::try_from(w).map_err(too_big)?,
+        u16::try_from(rows).map_err(too_big)?,
+        jpeg_encoder::ColorType::Bgra,
+    )
+    .map_err(|e| Error::Other(format!("jpeg: {e}")))?;
+    Ok(jpeg)
+}
 
-    Ok(EncodedImage {
-        jpeg,
-        width: w,
-        height: h,
-        scale: frame.width as f64 / w as f64,
-        origin: Point::new(frame.monitor.bounds.x, frame.monitor.bounds.y),
-    })
+/// One picture `height` rows tall from JPEGs of its bands. They share their tables, so the
+/// first one's header does for all, with a restart marker between the scans.
+fn join_bands(parts: Vec<Vec<u8>>, height: u32) -> Option<Vec<u8>> {
+    let mut parts = parts.into_iter();
+    let mut out = parts.next()?;
+    let (frame_header, _) = segments(&out)?;
+    let height = u16::try_from(height).ok()?.to_be_bytes();
+    // Marker, length and sample precision come before the height.
+    out.get_mut(frame_header + 5..frame_header + 7)?
+        .copy_from_slice(&height);
+    for (i, part) in parts.enumerate() {
+        out.truncate(out.len() - END.len());
+        out.extend_from_slice(&[0xff, 0xd0 + (i % 8) as u8]);
+        let (_, scan) = segments(&part)?;
+        out.extend_from_slice(part.get(scan..)?);
+    }
+    out.ends_with(&END).then_some(out)
+}
+
+const END: [u8; 2] = [0xff, 0xd9];
+
+/// Where the frame header (its marker) and the scan data of a baseline JPEG start.
+fn segments(jpeg: &[u8]) -> Option<(usize, usize)> {
+    let (mut at, mut frame_header) = (2, None);
+    loop {
+        let &[0xff, marker, hi, lo] = jpeg.get(at..at + 4)? else {
+            return None;
+        };
+        let next = at + 2 + usize::from(u16::from_be_bytes([hi, lo]));
+        match marker {
+            0xc0 => frame_header = Some(at),
+            0xda => return Some((frame_header?, next)),
+            _ => {}
+        }
+        at = next;
+    }
 }
 
 /// Encodes a frame as an opaque RGBA PNG.

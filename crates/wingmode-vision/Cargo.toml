@@ -14,5 +14,8 @@ fast_image_resize.workspace = true
 jpeg-encoder.workspace = true
 png.workspace = true
 
+[dev-dependencies]
+zune-jpeg = "0.5.17"
+
 [lints]
 workspace = true
