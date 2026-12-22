@@ -396,10 +396,13 @@ pub(super) fn execute<I: Injector>(
             r?;
         }
         Action::Focus(name) => {
-            return Ok(Some(match input.focus_window(name)? {
-                Some(title) => format!("{a}  # focused \"{title}\""),
-                None => format!("{a}  # no window title matched"),
-            }));
+            // What follows in the reply is meant for that window, not for the one in front now.
+            let Some(title) = input.focus_window(name)? else {
+                return Err(Error::Other(
+                    "no window has that title: use one from the list, or open the app".into(),
+                ));
+            };
+            return Ok(Some(format!("{a}  # focused \"{title}\"")));
         }
         _ => {}
     }

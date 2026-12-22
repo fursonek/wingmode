@@ -431,3 +431,12 @@ async fn a_yes_is_for_the_window_and_the_page_it_was_asked_about() {
     assert!(!compose(elsewhere).await);
     assert!(!compose(|w| w.front.handle = 2).await);
 }
+
+#[tokio::test]
+async fn a_focus_that_found_nothing_drops_the_rest_of_the_reply() {
+    let desk = Desk::new("notepad.exe", "Diary - Notepad").with(|w| w.stays = true);
+    let model = Model::says(&["focus \"Budget\"\ntype \"1200\"", "done"]);
+    flight(&desk, &model, &mut Person::new(true), &opts()).await;
+    assert_eq!(desk.log(), ["focus Budget"]);
+    assert!(model.prompt(1).contains("no window has that title"));
+}

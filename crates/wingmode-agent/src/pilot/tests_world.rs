@@ -27,6 +27,8 @@ pub(super) struct World {
     /// The first tries to read the controls that fail.
     pub deaf: u32,
     pub focused: Option<UiElement>,
+    /// `focus` finds no window.
+    pub stays: bool,
     /// Apps `open` can start, and the window each one brings up.
     apps: Vec<(&'static str, Foreground)>,
     can_paste: bool,
@@ -160,7 +162,7 @@ impl Injector for Desk {
     }
     fn focus_window(&mut self, q: &str) -> Result<Option<String>> {
         self.note(format!("focus {q}"))?;
-        Ok(Some(q.into()))
+        Ok((!self.0.borrow().stays).then(|| q.into()))
     }
     fn release_all(&mut self) -> Result<()> {
         Ok(())
