@@ -5,8 +5,9 @@ pub mod win;
 
 #[cfg(windows)]
 pub use win::{
-    CaptureSource, DpiAwareness, DxgiCapture, GdiCapture, dpi_awareness, ensure_dpi_awareness,
-    foreground_monitor_index, monitors, open_best, os_description,
+    CaptureSource, DpiAwareness, DxgiCapture, Following, GdiCapture, cpu_name, dpi_awareness,
+    ensure_dpi_awareness, front_area, memory_bytes, monitors, open_best, os_description,
+    process_cost,
 };
 
 #[cfg(not(windows))]
