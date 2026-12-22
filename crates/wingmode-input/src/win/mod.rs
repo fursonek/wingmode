@@ -527,16 +527,9 @@ impl Drop for SendInputInjector {
 
 /// The foreground window's executable name (lowercase) and title.
 pub fn foreground() -> Option<wingmode_core::Foreground> {
-    use windows::Win32::Foundation::CloseHandle;
-    use windows::Win32::System::Threading::{
-        OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
-        QueryFullProcessImageNameW,
-    };
     use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
-    use windows::core::PWSTR;
 
-    // SAFETY: read-only queries on the foreground window and its process; buffers are locals
-    // and the process handle is closed before returning.
+    // SAFETY: read-only queries on the foreground window; the buffer is a local.
     unsafe {
         let hwnd = GetForegroundWindow();
         if hwnd.0.is_null() {
@@ -545,25 +538,112 @@ pub fn foreground() -> Option<wingmode_core::Foreground> {
         let mut buf = [0u16; 512];
         let n = GetWindowTextW(hwnd, &mut buf).max(0) as usize;
         let title = String::from_utf16_lossy(&buf[..n]);
+        let title = wingmode_core::strip_format_chars(&title).trim().to_string();
         let mut pid = 0u32;
         GetWindowThreadProcessId(hwnd, Some(&mut pid));
-        let mut app = String::new();
-        if let Ok(h) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) {
-            let mut path = [0u16; 1024];
-            let mut len = path.len() as u32;
-            if QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, PWSTR(path.as_mut_ptr()), &mut len)
-                .is_ok()
-            {
-                let full = String::from_utf16_lossy(&path[..len as usize]);
-                app = full
-                    .rsplit(['\\', '/'])
-                    .next()
-                    .unwrap_or_default()
-                    .to_lowercase();
-            }
-            let _ = CloseHandle(h);
+        Some(wingmode_core::Foreground {
+            app: process_name(pid),
+            title,
+            elevated: runs_above_us(pid),
+        })
+    }
+}
+
+/// Hidden by Windows although it counts as visible: a store app that is asleep, or a window on
+/// another virtual desktop.
+fn cloaked(hwnd: HWND) -> bool {
+    use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
+
+    let mut cloaked = 0u32;
+    // SAFETY: a read-only query into a local.
+    let asked = unsafe {
+        DwmGetWindowAttribute(
+            hwnd,
+            DWMWA_CLOAKED,
+            &mut cloaked as *mut u32 as *mut _,
+            std::mem::size_of::<u32>() as u32,
+        )
+    };
+    asked.is_ok() && cloaked != 0
+}
+
+/// The desktop app: a flight, also one from the command line, never works in its window.
+const OWN_APP: &str = "wingmode-app.exe";
+
+/// The executable of process `pid`, lowercase. Empty when Windows does not say.
+fn process_name(pid: u32) -> String {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Threading::{
+        OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+        QueryFullProcessImageNameW,
+    };
+    use windows::core::PWSTR;
+
+    let mut path = [0u16; 1024];
+    let mut len = path.len() as u32;
+    // SAFETY: opens the process for a name query only and closes the handle; the buffer is a
+    // local and `len` its size.
+    let named = unsafe {
+        let Ok(h) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
+            return String::new();
+        };
+        let r =
+            QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, PWSTR(path.as_mut_ptr()), &mut len);
+        let _ = CloseHandle(h);
+        r.is_ok()
+    };
+    if !named {
+        return String::new();
+    }
+    String::from_utf16_lossy(&path[..len as usize])
+        .rsplit(['\\', '/'])
+        .next()
+        .unwrap_or_default()
+        .to_lowercase()
+}
+
+/// Whether process `pid` runs as administrator while this one does not. Windows drops input
+/// sent from a normal process to such a window without an error.
+fn runs_above_us(pid: u32) -> bool {
+    use windows::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows::Win32::Security::{
+        GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation,
+    };
+    use windows::Win32::System::Threading::{
+        GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    /// `None` when Windows does not let us ask.
+    unsafe fn elevated(process: HANDLE) -> Option<bool> {
+        let mut token = HANDLE::default();
+        let mut info = TOKEN_ELEVATION::default();
+        let mut len = 0u32;
+        // SAFETY: `process` is a live handle with query rights; outputs are locals of the size
+        // given, and the token is closed here.
+        unsafe {
+            OpenProcessToken(process, TOKEN_QUERY, &mut token).ok()?;
+            let r = GetTokenInformation(
+                token,
+                TokenElevation,
+                Some(&mut info as *mut TOKEN_ELEVATION as *mut _),
+                std::mem::size_of::<TOKEN_ELEVATION>() as u32,
+                &mut len,
+            );
+            let _ = CloseHandle(token);
+            r.ok()?;
         }
-        Some(wingmode_core::Foreground { app, title })
+        Some(info.TokenIsElevated != 0)
+    }
+    // SAFETY: queries on our own process and on `pid`, whose handle is closed here.
+    unsafe {
+        if elevated(GetCurrentProcess()) == Some(true) {
+            return false;
+        }
+        let Ok(h) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
+            return false;
+        };
+        let above = elevated(h).unwrap_or(true);
+        let _ = CloseHandle(h);
+        above
     }
 }
 
