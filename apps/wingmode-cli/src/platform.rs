@@ -8,13 +8,23 @@ pub fn init() {
     wingmode_capture::ensure_dpi_awareness();
 }
 
+/// The monitor asked for, or the one of the window in front, wherever that goes.
 #[cfg(windows)]
-pub fn screen(monitor: Option<u32>) -> anyhow::Result<impl ScreenSource> {
-    Ok(match monitor {
-        Some(id) => wingmode_capture::DxgiCapture::monitor(wingmode_core::MonitorId(id))?,
-        None => wingmode_capture::DxgiCapture::primary()?,
-    })
+pub fn screen(monitor: Option<u32>) -> anyhow::Result<Box<dyn ScreenSource>> {
+    let Some(id) = monitor else {
+        return Ok(Box::new(wingmode_capture::Following::open()?));
+    };
+    let n = wingmode_capture::monitors()?.len();
+    anyhow::ensure!(
+        (id as usize) < n,
+        "there is no monitor {id}: `wingmode doctor` lists {n}"
+    );
+    Ok(Box::new(wingmode_capture::open_best(Some(id as usize))?))
 }
+
+/// The mouse and keyboard for a live flight, if no other Wingmode has them.
+#[cfg(windows)]
+pub use wingmode_input::Controls;
 
 /// The accessibility tree, or none if UI Automation is unavailable.
 #[cfg(windows)]
@@ -96,6 +106,16 @@ pub fn injector() -> NoScreen {
 #[cfg(not(windows))]
 pub fn escape_down() -> bool {
     false
+}
+
+#[cfg(not(windows))]
+pub struct Controls;
+
+#[cfg(not(windows))]
+impl Controls {
+    pub fn take() -> wingmode_core::Result<Self> {
+        Ok(Self)
+    }
 }
 
 #[cfg(not(windows))]
