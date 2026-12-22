@@ -317,7 +317,9 @@ impl UiTree for UiaTree {
     }
 
     fn try_set_value(&mut self, el: &UiElement, text: &str) -> Result<bool> {
-        if el.is_password || !el.enabled || !matches!(el.role.as_str(), "edit" | "combobox") {
+        // Comboboxes (Windows Search, address bars, mail To: fields) only suggest and
+        // autocomplete on real keystrokes, so they are typed into, never set.
+        if el.is_password || !el.enabled || el.role != "edit" {
             return Ok(false);
         }
         let Some(live) = self.live_element_matching(el) else {
