@@ -155,11 +155,18 @@ unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARA
         let msg = wparam.0 as u32;
         let down = matches!(msg, WM_KEYDOWN | WM_SYSKEYDOWN);
         let up = matches!(msg, WM_KEYUP | WM_SYSKEYUP);
-        if !is_injected_key(info.flags.0, info.dwExtraInfo) {
+        // Stopping is always safe, so the panic Esc ignores only Wingmode's own keys: remote
+        // desktops (Parsec, RDP-like tools), remappers and on-screen keyboards inject too.
+        // Approving a hold still needs a truly physical press.
+        let ours = info.dwExtraInfo == INJECTED_TAG;
+        let physical = !is_injected_key(info.flags.0, info.dwExtraInfo);
+        if !ours {
             if up && info.vkCode == VK_ESCAPE {
                 ESC_DOWN.store(false, Ordering::SeqCst);
             } else if down {
-                note_press(true);
+                if physical {
+                    note_press(true);
+                }
                 if info.vkCode == VK_ESCAPE && !ESC_DOWN.swap(true, Ordering::SeqCst) {
                     let t = now_us();
                     let last = LAST_ESC_US.swap(t, Ordering::SeqCst);
