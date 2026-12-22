@@ -32,6 +32,19 @@ pub struct FlightRow {
     pub cached_tokens: u64,
     pub output_tokens: u64,
     pub error: Option<String>,
+    /// What Wingmode told the person at the end. Empty in old flights.
+    pub answer: String,
+}
+
+/// How a flight ended, to write down.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Ended<'a> {
+    pub outcome: &'a str,
+    pub steps: u32,
+    pub actions: u32,
+    pub usage: Usage,
+    pub answer: &'a str,
+    pub error: Option<&'a str>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -46,6 +59,8 @@ pub struct ActionRow {
     pub step: u32,
     pub waypoint: Option<u32>,
     pub line: String,
+    /// The same for a person to read. Empty in old flights.
+    pub deed: String,
     pub tier: String,
     pub class: String,
     pub verdict: String,
@@ -90,6 +105,19 @@ impl Store {
 
     fn init(conn: Connection) -> Result<Self> {
         conn.execute_batch(SCHEMA).map_err(db)?;
+        // What flight logs of earlier versions do not have.
+        for (table, column) in [("actions", "deed"), ("flights", "answer")] {
+            let there = conn
+                .prepare("SELECT 1 FROM pragma_table_info(?1) WHERE name = ?2")
+                .and_then(|mut st| st.exists([table, column]))
+                .map_err(db)?;
+            if !there {
+                conn.execute_batch(&format!(
+                    "ALTER TABLE {table} ADD COLUMN {column} TEXT NOT NULL DEFAULT ''"
+                ))
+                .map_err(db)?;
+            }
+        }
         Ok(Self { conn })
     }
 
@@ -119,7 +147,7 @@ impl Store {
         flight: i64,
         step: u32,
         waypoint: Option<u32>,
-        line: &str,
+        (line, deed): (&str, &str),
         tier: &str,
         class: &str,
         verdict: &str,
@@ -129,7 +157,7 @@ impl Store {
         self.conn
             .execute(
                 "INSERT INTO actions (flight_id, step, waypoint, line, tier, class, verdict, why, \
-                 status, at_ms) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                 status, at_ms, deed) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
                 params![
                     flight,
                     step,
@@ -140,7 +168,8 @@ impl Store {
                     verdict,
                     why,
                     status,
-                    now_ms()
+                    now_ms(),
+                    deed
                 ],
             )
             .map_err(db)?;
@@ -162,30 +191,23 @@ impl Store {
         Ok(())
     }
 
-    pub fn finish_flight(
-        &self,
-        flight: i64,
-        outcome: &str,
-        steps: u32,
-        actions: u32,
-        usage: Usage,
-        error: Option<&str>,
-    ) -> Result<()> {
+    pub fn finish_flight(&self, flight: i64, end: &Ended<'_>) -> Result<()> {
         self.conn
             .execute(
                 "UPDATE flights SET ended_ms = ?2, outcome = ?3, steps = ?4, actions = ?5, \
-                 input_tokens = ?6, cached_tokens = ?7, output_tokens = ?8, error = ?9 \
-                 WHERE id = ?1",
+                 input_tokens = ?6, cached_tokens = ?7, output_tokens = ?8, error = ?9, \
+                 answer = ?10 WHERE id = ?1",
                 params![
                     flight,
                     now_ms(),
-                    outcome,
-                    steps,
-                    actions,
-                    usage.input_tokens as i64,
-                    usage.cached_input_tokens as i64,
-                    usage.output_tokens as i64,
-                    error
+                    end.outcome,
+                    end.steps,
+                    end.actions,
+                    end.usage.input_tokens as i64,
+                    end.usage.cached_input_tokens as i64,
+                    end.usage.output_tokens as i64,
+                    end.error,
+                    end.answer
                 ],
             )
             .map_err(db)?;
@@ -207,11 +229,12 @@ impl Store {
             cached_tokens: r.get::<_, i64>(10)? as u64,
             output_tokens: r.get::<_, i64>(11)? as u64,
             error: r.get(12)?,
+            answer: r.get(13)?,
         })
     }
 
     const FLIGHT_COLS: &str = "id, started_ms, ended_ms, task, model, live, outcome, steps, \
-                               actions, input_tokens, cached_tokens, output_tokens, error";
+                               actions, input_tokens, cached_tokens, output_tokens, error, answer";
 
     /// The newest flights first.
     pub fn flights(&self, limit: u32) -> Result<Vec<FlightRow>> {
@@ -265,7 +288,7 @@ impl Store {
         let mut st = self
             .conn
             .prepare(
-                "SELECT step, waypoint, line, tier, class, verdict, why, status, at_ms \
+                "SELECT step, waypoint, line, tier, class, verdict, why, status, at_ms, deed \
                  FROM actions WHERE flight_id = ?1 ORDER BY id",
             )
             .map_err(db)?;
@@ -281,6 +304,7 @@ impl Store {
                     why: r.get(6)?,
                     status: r.get(7)?,
                     at_ms: r.get(8)?,
+                    deed: r.get(9)?,
                 })
             })
             .map_err(db)?
@@ -302,7 +326,7 @@ impl Store {
 }
 
 /// How an action is written down. Text typed into a password field is never stored.
-fn logged_line(a: &Action, secret: bool) -> String {
+pub fn logged_line(a: &Action, secret: bool) -> String {
     match a {
         Action::Type { target, text } if secret => {
             let n = text.chars().count();
@@ -361,10 +385,21 @@ impl Recorder {
         }
     }
 
-    /// The gate's decision on `a`, written before the action runs.
-    pub fn decision(&mut self, a: &Action, tier: &str, class: &str, verdict: &str, why: &str) {
+    /// The gate's decision on `a`, written before the action runs. `deed` says `a` for a person.
+    /// `secret`: `a` types a password or a code, and only its length is written down.
+    #[allow(clippy::too_many_arguments)]
+    pub fn decision(
+        &mut self,
+        a: &Action,
+        deed: &str,
+        tier: &str,
+        class: &str,
+        verdict: &str,
+        why: &str,
+        secret: bool,
+    ) {
         self.settle();
-        let line = logged_line(a, class == "secret");
+        let line = logged_line(a, secret);
         let status = match verdict {
             "go" | "approved" => "pending",
             other => other,
@@ -373,7 +408,7 @@ impl Recorder {
             self.flight,
             self.step,
             self.waypoint,
-            &line,
+            (&line, deed),
             tier,
             class,
             verdict,
@@ -405,19 +440,21 @@ impl Recorder {
         self.skipped_with(a, "pixels", "safe", "go", why);
     }
 
-    /// Marks the pending row for `a` skipped, or inserts a skipped row using the real gate
-    /// metadata (so secret `type` actions are always redacted).
+    /// Marks the pending row for `a` skipped, or inserts a skipped row with what the gate said.
     pub fn skipped_with(&mut self, a: &Action, tier: &str, class: &str, verdict: &str, why: &str) {
         match self.take_pending(a) {
             Some(id) => {
                 Self::warn(self.store.set_status(id, "skipped", Some(why)));
             }
             None => {
+                // Never classified by the gate, so it may hold a password: a typed line that
+                // did not run keeps only its length.
+                let line = logged_line(a, true);
                 Self::warn(self.store.insert_action(
                     self.flight,
                     self.step,
                     self.waypoint,
-                    &logged_line(a, class == "secret"),
+                    (&line, &a.deed(None, true)),
                     tier,
                     class,
                     verdict,
@@ -428,19 +465,9 @@ impl Recorder {
         }
     }
 
-    pub fn finish(
-        mut self,
-        outcome: &str,
-        steps: u32,
-        actions: u32,
-        usage: Usage,
-        error: Option<&str>,
-    ) {
+    pub fn finish(mut self, end: &Ended<'_>) {
         self.settle();
-        Self::warn(
-            self.store
-                .finish_flight(self.flight, outcome, steps, actions, usage, error),
-        );
+        Self::warn(self.store.finish_flight(self.flight, end));
     }
 }
 
@@ -467,19 +494,24 @@ mod tests {
         };
         rec.decision(
             &pw,
+            "Types 7 characters into “Password”",
             "tree",
-            "secret",
+            // A password in a payment's form: the class says what the Enter behind it does.
+            "pay",
             "approved",
             "this is a password field",
+            true,
         );
         rec.ran(&pw);
         let enter = Action::Key(Chord::new(vec![], Key::Enter));
         rec.decision(
             &enter,
+            "Presses Enter",
             "pixels",
             "send",
             "declined",
             "Enter sends the message",
+            false,
         );
         let usage = Usage {
             input_tokens: 2000,
@@ -488,17 +520,25 @@ mod tests {
         };
         let store = {
             let Recorder { store, .. } = rec;
-            store
-                .finish_flight(id, "declined", 1, 1, usage, None)
-                .unwrap();
+            let end = Ended {
+                outcome: "declined",
+                steps: 1,
+                actions: 1,
+                usage,
+                answer: "Signed in.",
+                error: None,
+            };
+            store.finish_flight(id, &end).unwrap();
             store
         };
         let d = store.detail(id).unwrap().unwrap();
         assert_eq!(d.flight.outcome.as_deref(), Some("declined"));
         assert_eq!(d.flight.cached_tokens, 700);
+        assert_eq!(d.flight.answer, "Signed in.");
         assert_eq!(d.waypoints[0].text, "Signing in");
         assert_eq!(d.actions.len(), 2);
         assert_eq!(d.actions[0].line, "type e3 (typed 7 characters)");
+        assert_eq!(d.actions[0].deed, "Types 7 characters into “Password”");
         assert_eq!(d.actions[0].status, "ran");
         assert_eq!(d.actions[0].waypoint, Some(1));
         assert_eq!(d.actions[1].status, "declined");
@@ -507,6 +547,27 @@ mod tests {
         assert_eq!(store.flights(10).unwrap().len(), 1);
         assert_eq!(store.clear().unwrap(), 1);
         assert!(store.detail(id).unwrap().is_none());
+    }
+
+    #[test]
+    fn an_old_flight_log_opens() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(SCHEMA).unwrap();
+        conn.execute_batch(
+            "ALTER TABLE actions DROP COLUMN deed; ALTER TABLE flights DROP COLUMN answer;",
+        )
+        .unwrap();
+        conn.execute_batch(
+            "INSERT INTO flights (id, started_ms, task, model, live) VALUES (1, 0, 't', 'm', 1);
+             INSERT INTO actions (flight_id, step, line, tier, class, verdict, status, at_ms)
+             VALUES (1, 1, 'click e4', 'tree', 'safe', 'go', 'ran', 0);",
+        )
+        .unwrap();
+        let store = Store::init(conn).unwrap();
+        let d = store.detail(1).unwrap().unwrap();
+        let a = &d.actions[0];
+        assert_eq!((a.line.as_str(), a.deed.as_str()), ("click e4", ""));
+        assert_eq!(d.flight.answer, "");
     }
 
     #[test]

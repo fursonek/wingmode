@@ -4,4 +4,6 @@
 
 mod store;
 
-pub use store::{ActionRow, FlightDetail, FlightRow, Recorder, Store, WaypointRow};
+pub use store::{
+    ActionRow, Ended, FlightDetail, FlightRow, Recorder, Store, WaypointRow, logged_line,
+};

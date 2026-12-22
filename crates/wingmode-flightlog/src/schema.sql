@@ -14,7 +14,9 @@ CREATE TABLE IF NOT EXISTS flights (
     input_tokens  INTEGER NOT NULL DEFAULT 0,
     cached_tokens INTEGER NOT NULL DEFAULT 0,
     output_tokens INTEGER NOT NULL DEFAULT 0,
-    error         TEXT
+    error         TEXT,
+    -- What Wingmode told the person at the end.
+    answer        TEXT    NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS waypoints (
@@ -32,6 +34,8 @@ CREATE TABLE IF NOT EXISTS actions (
     step      INTEGER NOT NULL,
     waypoint  INTEGER,
     line      TEXT    NOT NULL,
+    -- The same for a person to read. Empty in old flights.
+    deed      TEXT    NOT NULL DEFAULT '',
     tier      TEXT    NOT NULL,
     class     TEXT    NOT NULL,
     verdict   TEXT    NOT NULL,
