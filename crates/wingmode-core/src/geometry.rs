@@ -67,6 +67,22 @@ impl Rect {
         (!r.is_empty()).then_some(r)
     }
 
+    /// The parts of this rectangle that `other` does not cover, at most four.
+    pub fn minus(&self, other: &Rect) -> Vec<Rect> {
+        let Some(hole) = self.intersect(other) else {
+            return if self.is_empty() { vec![] } else { vec![*self] };
+        };
+        [
+            Rect::from_ltrb(self.x, self.y, self.right(), hole.y),
+            Rect::from_ltrb(self.x, hole.bottom(), self.right(), self.bottom()),
+            Rect::from_ltrb(self.x, hole.y, hole.x, hole.bottom()),
+            Rect::from_ltrb(hole.right(), hole.y, self.right(), hole.bottom()),
+        ]
+        .into_iter()
+        .filter(|r| !r.is_empty())
+        .collect()
+    }
+
     /// The smallest rectangle containing both. An empty rectangle contributes nothing.
     pub fn union(&self, other: &Rect) -> Rect {
         if self.is_empty() {
@@ -88,6 +104,23 @@ impl Rect {
 mod tests {
     use super::*;
     use proptest::prelude::*;
+
+    proptest! {
+        #[test]
+        fn what_is_left_and_what_was_cut_make_the_whole(
+            (x, y, w, h) in (-50i32..50, -50i32..50, 0i32..80, 0i32..80),
+            (ox, oy, ow, oh) in (-50i32..50, -50i32..50, 0i32..80, 0i32..80),
+        ) {
+            let (a, b) = (Rect::new(x, y, w, h), Rect::new(ox, oy, ow, oh));
+            let left = a.minus(&b);
+            let cut = a.intersect(&b).map_or(0, |r| r.area());
+            prop_assert_eq!(left.iter().map(Rect::area).sum::<i64>() + cut, a.area());
+            for r in &left {
+                prop_assert!(r.intersect(&b).is_none());
+                prop_assert_eq!(r.intersect(&a), Some(*r));
+            }
+        }
+    }
 
     #[test]
     fn intersect_overlapping() {
