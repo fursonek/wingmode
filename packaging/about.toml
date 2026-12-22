@@ -1,0 +1,7 @@
+# Which licences the third-party notices may contain; the same list as deny.toml.
+accepted = [
+    "MIT", "Apache-2.0", "Apache-2.0 WITH LLVM-exception", "BSD-2-Clause", "BSD-3-Clause",
+    "BSL-1.0", "CC0-1.0", "CDLA-Permissive-2.0", "IJG", "ISC", "MIT-0", "OFL-1.1", "OpenSSL",
+    "Unicode-3.0", "Unlicense", "Zlib", "bzip2-1.0.6", "Ubuntu-font-1.0", "MPL-2.0",
+]
+ignore-dev-dependencies = true
