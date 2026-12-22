@@ -10,6 +10,7 @@
 <p align="center">
   <a href="#get-started">Get started</a> &nbsp;&nbsp;
   <a href="#it-asks-first">Safety</a> &nbsp;&nbsp;
+  <a href="#how-it-compares">Compared</a> &nbsp;&nbsp;
   <a href="#your-model-your-key">Models</a> &nbsp;&nbsp;
   <a href="#what-leaves-your-computer">Privacy</a> &nbsp;&nbsp;
   <a href="#for-other-agents">MCP</a> &nbsp;&nbsp;
@@ -67,6 +68,33 @@ your own click or key press. These rules are code, not a request to the model:
 
 A rule can only judge one step at a time, and models do make mistakes. [SECURITY.md](SECURITY.md)
 says what Wingmode does not protect you from.
+
+## How it compares
+
+Wingmode next to the best-known open agents of its kind, and next to OpenAI's own. Bold is what
+only Wingmode does, of these five.
+
+| | Wingmode | [Freefall](https://github.com/walidboulanouar/freefall) | [Opensky](https://github.com/saadkamal/opensky) | [DeskDive](https://github.com/lymvista/DeskDive) | [Skydive](https://openai.com/index/meet-skydive/) |
+|---|---|---|---|---|---|
+| **Apps it never reads** | **Password managers and your own list, blacked out** | Your list on a Mac. On Windows, can be kept to one app | No list, but can be kept to one window | None documented | None documented |
+| **What the model gets** | **The list of controls, and a screenshot when it helps** | A screenshot every step, and controls | Screenshots, and button names if you allow it | Screenshots | Live video of the whole desktop |
+| **On Windows** | **Native app** | Terminal preview that acts in one app | Electron app | Terminal app | Part of the ChatGPT app |
+| **MCP** | **Server and client** | Server | None | Server | None documented |
+| **To send, pay or delete** | Only your own click or key, always | Asks first, can be switched off | A click or key to pay or delete, a voice can send, can be switched off | Only your own click | Asks and pauses for a few seconds |
+| **Your speech becomes text** | On your PC | At a service or on your PC | On your PC | At a service or your own server | At OpenAI |
+| **Download** | 17 MB, voice 466 MB more | 30 MB | 179 MB with voice | 6 MB | The ChatGPT app |
+| **Model** | Any, or local | Any, or local | Any, or local | Any, or local | OpenAI's |
+| **Runs on** | Windows | macOS, previews for Windows and Linux | macOS, Windows, Linux | macOS, Windows, Linux | macOS, Windows |
+| **Price** | Free | Free | Free | Free | ChatGPT Pro or Business Premium |
+
+**Where the others are ahead.** Opensky and DeskDive run on macOS and Linux too. Opensky's Windows
+installer is signed, and it can replay a saved workflow. DeskDive is the smallest download. Skydive
+watches the screen as video, so it follows things that move, which Wingmode sees only when it looks
+again.
+
+<sub>Taken from each project's own documentation, code and releases on 22 December 2026: Freefall
+0.3.0, Opensky 0.9.10, DeskDive 0.4.2. They were not run side by side. If something here is out of
+date, open an issue.</sub>
 
 ## Your model, your key
 
