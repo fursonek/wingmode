@@ -136,13 +136,119 @@ impl UiSnapshot {
         self.elements.iter().find(|e| e.id == id)
     }
 
-    /// Enough named, enabled, actionable elements to act by id without a screenshot.
+    /// Enough named, enabled, actionable elements to act by id without a screenshot, and no
+    /// big part of the window the tree says nothing about.
     pub fn is_rich(&self) -> bool {
         self.elements
             .iter()
             .filter(|e| e.enabled && e.actionable() && !e.name.trim().is_empty())
             .count()
             >= RICH_TREE
+            && !self.hollow()
+    }
+
+    /// A pane or list covering a quarter of the window or more, with nothing inside it: a
+    /// canvas, a game, or a file list an add-on draws itself (a GPU-drawn Explorer view). The
+    /// tree is blind there, however many buttons it lists around it.
+    pub fn hollow(&self) -> bool {
+        let window = self.window.area();
+        if window <= 0 {
+            return false;
+        }
+        self.elements.iter().any(|p| {
+            matches!(
+                p.role.as_str(),
+                "pane" | "list" | "custom" | "table" | "datagrid" | "group"
+            ) && p.bounds.area() * 4 >= window
+                && !self.elements.iter().any(|e| {
+                    e.id != p.id
+                        && e.bounds.area() < p.bounds.area()
+                        && p.bounds.contains(e.center())
+                })
+        })
+    }
+
+    /// The smallest listed element under `p`, a control before the text or pane around it.
+    pub fn hit(&self, p: Point) -> Option<&UiElement> {
+        let under = || self.elements.iter().filter(|e| e.bounds.contains(p));
+        under()
+            .filter(|e| e.actionable() && e.role != "document")
+            .min_by_key(|e| e.bounds.area())
+            .or_else(|| under().min_by_key(|e| e.bounds.area()))
+    }
+
+    /// The element with the keyboard when the snapshot was taken.
+    pub fn focused(&self) -> Option<&UiElement> {
+        self.elements.iter().rev().find(|e| e.focused)
+    }
+
+    /// The address of the web page in this window: a page's document carries its own URL,
+    /// otherwise the address bar above it shows one.
+    pub fn page_url(&self) -> Option<&str> {
+        let doc = self
+            .elements
+            .iter()
+            .filter(|e| e.role == "document")
+            .filter_map(|e| Some((e.bounds.area(), e.value.as_deref()?.trim())))
+            .filter(|(_, v)| has_scheme(v))
+            .max_by_key(|(area, _)| *area)
+            .map(|(_, v)| v);
+        doc.or_else(|| {
+            let page_top = self
+                .elements
+                .iter()
+                .filter(|e| e.role == "document")
+                .map(|e| e.bounds.y)
+                .min()
+                .unwrap_or(i32::MAX);
+            self.elements
+                .iter()
+                .filter(|e| {
+                    matches!(e.role.as_str(), "edit" | "combobox") && e.center().y < page_top
+                })
+                .filter_map(|e| Some(e.value.as_deref()?.trim()))
+                .find(|v| has_scheme(v) || looks_like_host(v))
+        })
+    }
+
+    /// Whether `e` is part of the web page rather than the browser around it (tabs, address
+    /// bar, menus). `true` when the page's own element is not listed.
+    pub fn in_page(&self, e: &UiElement) -> bool {
+        let mut docs = self
+            .elements
+            .iter()
+            .filter(|d| d.role == "document")
+            .peekable();
+        docs.peek().is_none() || docs.any(|d| d.bounds.contains(e.center()))
+    }
+
+    /// The words around `p`: the window title, then the names of what stands near it. This is
+    /// what a plain "OK" or "Yes" there would be agreeing to.
+    pub fn around(&self, p: Point) -> String {
+        const WIDE: i32 = 420;
+        const ABOVE: i32 = 360;
+        const BELOW: i32 = 60;
+        const MAX: usize = 1200;
+        let near = Rect::new(p.x - WIDE, p.y - ABOVE, 2 * WIDE, ABOVE + BELOW);
+        let mut s = clip(&self.title);
+        for e in &self.elements {
+            if s.len() >= MAX {
+                break;
+            }
+            if e.name.is_empty()
+                || matches!(
+                    e.role.as_str(),
+                    "document" | "menuitem" | "tabitem" | "treeitem"
+                )
+                || !near.contains(e.center())
+                || e.bounds.contains(p)
+            {
+                continue;
+            }
+            s.push('\n');
+            s.push_str(&clip_to(&e.name, 200));
+        }
+        s
     }
 
     /// The same element in a newer snapshot: same role and name, nearest to where it was.
@@ -157,17 +263,21 @@ impl UiSnapshot {
             })
     }
 
-    /// The compact text form sent to the model, one line per element.
-    pub fn compact(&self) -> String {
-        let mut s = String::with_capacity(64 + self.elements.len() * 32);
-        let _ = writeln!(
-            s,
-            "window \"{}\" app {} {}x{}",
+    /// The first line of [`compact`](Self::compact): which window this is.
+    pub fn headline(&self) -> String {
+        format!(
+            "window \"{}\" app {} {}x{}\n",
             clip(&self.title),
             self.app,
             self.window.w,
             self.window.h
-        );
+        )
+    }
+
+    /// The compact text form sent to the model, one line per element.
+    pub fn compact(&self) -> String {
+        let mut s = self.headline();
+        s.reserve(self.elements.len() * 32);
         for e in &self.elements {
             let _ = write!(s, "e{} {}", e.id, e.role);
             if !e.name.is_empty() {
@@ -395,6 +505,137 @@ mod tests {
             snap.elements.push(el(i, "button", "Ok"));
         }
         assert!(snap.is_rich());
+    }
+
+    #[test]
+    fn an_empty_list_area_makes_the_tree_thin() {
+        let at = |id, role: &str, name: &str, r: Rect| UiElement {
+            bounds: r,
+            ..el(id, role, name)
+        };
+        // Explorer with its file list drawn by an add-on: buttons all round, nothing in the list.
+        let mut snap = UiSnapshot {
+            app: "explorer.exe".into(),
+            window: Rect::new(0, 0, 1000, 640),
+            elements: vec![
+                at(1, "button", "Back", Rect::new(10, 10, 30, 30)),
+                at(2, "button", "Forward", Rect::new(50, 10, 30, 30)),
+                at(3, "button", "Up", Rect::new(90, 10, 30, 30)),
+                at(4, "edit", "Search", Rect::new(700, 10, 280, 30)),
+                at(5, "treeitem", "Desktop", Rect::new(10, 100, 180, 24)),
+                at(6, "pane", "Shell folder view", Rect::new(200, 60, 790, 560)),
+            ],
+            ..UiSnapshot::default()
+        };
+        assert!(snap.hollow());
+        assert!(!snap.is_rich());
+        // The native view lists its items inside the pane.
+        snap.elements.push(at(
+            7,
+            "listitem",
+            "02 Minecraft Servers",
+            Rect::new(210, 90, 400, 24),
+        ));
+        assert!(!snap.hollow());
+        assert!(snap.is_rich());
+    }
+
+    #[test]
+    fn the_control_under_a_point_wins_over_its_label() {
+        let at = |id, role: &str, name: &str, r: Rect| UiElement {
+            bounds: r,
+            ..el(id, role, name)
+        };
+        let snap = UiSnapshot {
+            elements: vec![
+                at(1, "document", "Inbox", Rect::new(0, 80, 1000, 700)),
+                at(2, "button", "Send", Rect::new(100, 100, 80, 30)),
+                at(3, "text", "Send", Rect::new(120, 105, 40, 20)),
+            ],
+            ..UiSnapshot::default()
+        };
+        assert_eq!(snap.hit(Point::new(130, 110)).map(|e| e.id), Some(2));
+        assert_eq!(snap.hit(Point::new(600, 400)).map(|e| e.id), Some(1));
+        assert!(snap.hit(Point::new(600, 10)).is_none());
+    }
+
+    #[test]
+    fn the_page_address_comes_from_the_page_or_the_address_bar() {
+        let mut page = el(2, "document", "Inbox");
+        page.bounds = Rect::new(0, 80, 1000, 700);
+        let mut bar = el(1, "edit", "Address and search bar");
+        bar.bounds = Rect::new(100, 40, 600, 30);
+        bar.value = Some("mail.google.com/mail/u/0/#inbox".into());
+        let mut snap = UiSnapshot {
+            elements: vec![bar, page],
+            ..UiSnapshot::default()
+        };
+        assert_eq!(snap.page_url(), Some("mail.google.com/mail/u/0/#inbox"));
+        assert!(!snap.in_page(&snap.elements[0]));
+        snap.elements[1].value = Some("https://mail.google.com/mail/u/0/".into());
+        assert_eq!(snap.page_url(), Some("https://mail.google.com/mail/u/0/"));
+        // Something being searched for is not an address.
+        snap.elements[1].value = None;
+        snap.elements[0].value = Some("flour price 3.61 zl".into());
+        assert_eq!(snap.page_url(), None);
+    }
+
+    #[test]
+    fn a_plain_yes_is_read_with_the_words_around_it() {
+        let at = |id, role: &str, name: &str, r: Rect| UiElement {
+            bounds: r,
+            ..el(id, role, name)
+        };
+        let snap = UiSnapshot {
+            title: "Confirm".into(),
+            elements: vec![
+                at(
+                    1,
+                    "text",
+                    "Delete 3 files for good?",
+                    Rect::new(400, 300, 300, 20),
+                ),
+                at(2, "button", "Yes", Rect::new(420, 400, 80, 30)),
+                at(3, "text", "Weather", Rect::new(2400, 300, 100, 20)),
+            ],
+            ..UiSnapshot::default()
+        };
+        let words = snap.around(Point::new(460, 415));
+        assert_eq!(words, "Confirm\nDelete 3 files for good?");
+    }
+
+    #[test]
+    fn private_windows_are_blacked_out_only_where_they_show() {
+        let w = |app: &str, title: &str, bounds| WindowInfo {
+            app: app.into(),
+            title: title.into(),
+            bounds,
+            private: app == "keepassxc.exe",
+            ..WindowInfo::default()
+        };
+        let windows = [
+            w("notepad.exe", "Notes", Rect::new(0, 0, 100, 100)),
+            w("keepassxc.exe", "Vault", Rect::new(50, 0, 100, 100)),
+        ];
+        assert_eq!(hidden_parts(&windows), [Rect::new(100, 0, 50, 100)]);
+        let text = windows_text(&windows);
+        assert!(text.contains("- notepad.exe \"Notes\"\n"), "{text}");
+        assert!(!text.contains("Vault"), "{text}");
+        // Behind a window that covers it, nothing needs hiding.
+        let mut covered = [
+            w("chrome.exe", "News", Rect::new(0, 0, 500, 500)),
+            w("keepassxc.exe", "Vault", Rect::new(50, 0, 100, 100)),
+        ];
+        assert!(hidden_parts(&covered).is_empty());
+        // A window that lets what is behind it through covers nothing.
+        covered[0].see_through = true;
+        assert_eq!(hidden_parts(&covered), [Rect::new(50, 0, 100, 100)]);
+        // A dialog is not listed, and hidden like the rest of its app.
+        covered[0].see_through = false;
+        covered.rotate_left(1);
+        covered[0].minor = true;
+        assert_eq!(hidden_parts(&covered), [Rect::new(50, 0, 100, 100)]);
+        assert_eq!(windows_text(&covered), "- chrome.exe \"News\"\n");
     }
 
     #[test]
