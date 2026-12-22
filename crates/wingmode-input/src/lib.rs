@@ -9,7 +9,7 @@ pub mod win;
 #[cfg(windows)]
 pub use win::hooks::{Handover, Takeover};
 #[cfg(windows)]
-pub use win::{SendInputInjector, cursor_pos, escape_down, foreground, virtual_desktop};
+pub use win::{Controls, SendInputInjector, cursor_pos, escape_down, foreground, virtual_desktop};
 
 /// What kind of physical input a [`PhysicalPress`] was.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

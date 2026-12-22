@@ -30,6 +30,7 @@ use wingmode_core::{
 
 use crate::INJECTED_TAG;
 use crate::coords::to_normalized;
+pub use controls::Controls;
 
 /// The virtual desktop in physical pixels (all monitors).
 pub fn virtual_desktop() -> Rect {
