@@ -6,6 +6,7 @@ mod deed;
 pub mod error;
 pub mod frame;
 pub mod geometry;
+pub mod names;
 pub mod traits;
 pub mod tree;
 
@@ -13,6 +14,7 @@ pub use action::{Action, Chord, Key, Modifier, MouseButton, RiskClass, ScrollDir
 pub use error::{Error, Result, ServiceError, Trouble};
 pub use frame::{Frame, MonitorId, MonitorInfo};
 pub use geometry::{Point, Rect};
+pub use names::{app_name, app_word};
 pub use traits::{
     Foreground, Injector, Motion, PlanReply, PlanRequest, Provider, ScreenSource, Usage,
 };
