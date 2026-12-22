@@ -1,0 +1,335 @@
+//! What an action comes down to: the pointer, the keys, the accessibility API, and the reading
+//! back afterwards. Nothing here decides whether an action may run.
+
+use std::time::{Duration, Instant};
+
+use wingmode_core::{
+    Action, Chord, Error, Foreground, Injector, Key, Modifier, Motion, MouseButton, Result,
+    ScrollDir, UiElement, UiTree,
+};
+use wingmode_safety::Permit;
+
+use super::cockpit::{Cockpit, Flow, REST_DROPPED};
+use super::seen::{Landing, Seen, target_of};
+use super::{Operator, STOP_POLL};
+
+/// Brief pause after clicking an input field in real flights so slow apps accept focus before
+/// Ctrl+A.
+const TYPE_FOCUS_SETTLE: Duration = Duration::from_millis(45);
+/// Text this long goes in through the clipboard, at once, rather than letter by letter.
+const PASTE_MIN_CHARS: usize = 160;
+/// ... and text of several lines from this length: an editor's auto-indent and a chat's Enter
+/// would spoil it typed.
+const PASTE_MIN_CHARS_LINES: usize = 40;
+/// Longest wait for an app's window after `open`.
+const OPEN_WAIT: Duration = Duration::from_secs(6);
+/// ... and when that app is in front already.
+const OPEN_AGAIN_WAIT: Duration = Duration::from_millis(1200);
+
+impl<T: UiTree, I: Injector, O: Operator> Cockpit<'_, T, I, O> {
+    /// Prefers the accessibility API (press, tick, set the value) over the mouse when the
+    /// action names an element. `None` when the app does not support it.
+    pub(super) fn act_natively(
+        &mut self,
+        a: &Action,
+        permit: &Permit,
+        landing: &Landing,
+        seen: &mut Seen,
+    ) -> Option<Flow> {
+        let el = target_of(a).and(landing.element.as_ref())?;
+        let handled = match a {
+            Action::Click {
+                button: MouseButton::Left,
+                count: 1,
+                ..
+            } => match self.tree.try_invoke(el) {
+                Ok(done) => done,
+                Err(e) => {
+                    // The press may have landed: a fallback click could press twice.
+                    self.ran(a, permit, format!("{a}  # {e}"), seen);
+                    self.history.push(REST_DROPPED.into());
+                    return Some(Flow::Look);
+                }
+            },
+            Action::Type { text, .. } if !text.contains(['\n', '\r']) => {
+                self.tree.try_set_value(el, text).unwrap_or(false)
+            }
+            _ => false,
+        };
+        if handled {
+            let note = format!("{a}  # {} \"{}\" (native)", el.role, el.name);
+            self.ran(a, permit, note, seen);
+            return Some(Flow::Next);
+        }
+        // Ask for direct keyboard focus before falling back to click + Ctrl+A, so a slow app
+        // does not select the whole page.
+        if matches!(a, Action::Type { .. }) {
+            let _ = self.tree.try_focus(el);
+        }
+        None
+    }
+
+    /// After a hold: waits for the window the person approved for to be in front again (the
+    /// review card may have taken the keyboard), then checks that the same thing is still
+    /// under the action. Updates where it lands.
+    pub(super) fn still_there(
+        &mut self,
+        a: &Action,
+        before: Option<&Foreground>,
+        had_focus: Option<&UiElement>,
+        landing: &mut Landing,
+        seen: &Seen,
+    ) -> std::result::Result<(), String> {
+        if let Some(before) = before {
+            for attempt in 0..8 {
+                let now = self.input.foreground();
+                if now.as_ref().is_some_and(|n| n.app == before.app) {
+                    break;
+                }
+                if attempt == 7 {
+                    return Err(format!(
+                        "{} is no longer in front after the approval",
+                        before.app
+                    ));
+                }
+                if attempt == 2 && !before.title.is_empty() {
+                    let _ = self.input.focus_window(&before.title);
+                }
+                std::thread::sleep(Duration::from_millis(200));
+            }
+        }
+        let same = |then: &UiElement, now: &UiElement| {
+            then.role == now.role && then.name == now.name && then.is_password == now.is_password
+        };
+        if let (Some(id), Some(then)) = (target_of(a), landing.element.clone()) {
+            // A tree that cannot be read right now changes nothing; one that can must agree.
+            let Ok(fresh) = self.tree.snapshot(self.opts.tree_budget) else {
+                return Ok(());
+            };
+            return match fresh.find_again(&then) {
+                Some(now) if same(&then, now) => {
+                    landing.points = vec![now.center()];
+                    landing.element = Some(now.clone());
+                    Ok(())
+                }
+                _ => Err(format!(
+                    "e{id} {} \"{}\" changed while waiting for approval",
+                    then.role, then.name
+                )),
+            };
+        }
+        if let (Some(then), Some(p)) = (&landing.element, landing.points.last()) {
+            return match seen.under(self.tree, *p) {
+                Some(now) if !same(then, &now) => Err(format!(
+                    "{} \"{}\" is no longer there after the approval",
+                    then.role, then.name
+                )),
+                _ => Ok(()),
+            };
+        }
+        if let Some(then) = had_focus {
+            return match seen.focused(self.tree) {
+                Some(now) if !same(then, &now) => Err(format!(
+                    "the keyboard moved from {} \"{}\" while waiting for approval",
+                    then.role, then.name
+                )),
+                _ => Ok(()),
+            };
+        }
+        Ok(())
+    }
+
+    /// Reads a field back after typing into it by key presses. Returns what it shows when that
+    /// is not what was typed.
+    pub(super) fn typed_wrong(&mut self, a: &Action, field: Option<&UiElement>) -> Option<String> {
+        let Action::Type { text, .. } = a else {
+            return None;
+        };
+        target_of(a)?;
+        let field = field.filter(|e| matches!(e.role.as_str(), "edit" | "combobox"))?;
+        let want: String = bare(text).chars().take(200).collect();
+        if field.is_password || want.is_empty() || text.contains('\n') {
+            return None;
+        }
+        // Apps take a moment to show the last letters.
+        let mut shows = None;
+        for pause in [0, 60, 150, 250] {
+            std::thread::sleep(Duration::from_millis(pause));
+            let now = self.tree.focused().ok()??;
+            if now.is_password || now.role != field.role {
+                return None;
+            }
+            let value = now.value?;
+            if bare(&value).contains(&want) {
+                return None;
+            }
+            shows = Some(value);
+        }
+        shows.map(|v| v.chars().take(160).collect())
+    }
+
+    /// Starts an app or opens an address, then waits for its window, so the next line of the
+    /// same reply already lands in it.
+    pub(super) fn open(
+        &mut self,
+        a: &Action,
+        what: &str,
+        permit: &Permit,
+        before: Option<&Foreground>,
+        seen: &mut Seen,
+    ) -> Result<Flow> {
+        let opened = match self.input.open(what) {
+            Ok(Some(name)) => name,
+            Ok(None) => {
+                return self.skip(
+                    a,
+                    "no installed app has that name: try its exact name, focus a window that is \
+                     already open, or its website",
+                );
+            }
+            Err(e) => return self.skip(a, &e.to_string()),
+        };
+        // An app that is already in front stays there: nothing to wait for but its new window.
+        let there = before.is_some_and(|b| b.title.to_lowercase().contains(&opened.to_lowercase()));
+        let patience = if there { OPEN_AGAIN_WAIT } else { OPEN_WAIT };
+        let t = Instant::now();
+        let mut arrived = false;
+        while t.elapsed() < patience {
+            if self.op.stop_requested() {
+                return self.stopped();
+            }
+            let now = self.input.foreground();
+            if now.is_none() && before.is_none() {
+                break;
+            }
+            // A window without a title yet is still being made.
+            if now.as_ref() != before && now.is_some_and(|n| !n.title.trim().is_empty()) {
+                arrived = true;
+                break;
+            }
+            std::thread::sleep(STOP_POLL);
+        }
+        if arrived || there {
+            self.ran(a, permit, format!("{a}  # opened \"{opened}\""), seen);
+            Ok(Flow::Next)
+        } else {
+            let note =
+                format!("{a}  # started \"{opened}\"; its window did not come to the front yet");
+            self.ran(a, permit, note, seen);
+            Ok(Flow::Look)
+        }
+    }
+}
+
+/// Runs one action. The permit must have been issued for exactly this action.
+pub(super) fn execute<I: Injector>(
+    input: &mut I,
+    permit: &Permit,
+    a: &Action,
+    landing: &Landing,
+    glide: Motion,
+    paste: bool,
+) -> Result<Option<String>> {
+    if !permit.covers(a) {
+        return Err(Error::Input(format!("no permit for `{a}`")));
+    }
+    let at = |i: usize| {
+        landing
+            .points
+            .get(i)
+            .copied()
+            .ok_or_else(|| Error::Other(format!("`{a}` has no resolved target")))
+    };
+    match a {
+        Action::Click { button, count, .. } => {
+            input.pointer_move(at(0)?, glide)?;
+            input.click(*button, *count)?;
+        }
+        Action::Type { target, text } => {
+            if target.is_some() {
+                input.pointer_move(at(0)?, glide)?;
+                input.click(MouseButton::Left, 1)?;
+                if !matches!(glide, Motion::Instant) {
+                    std::thread::sleep(TYPE_FOCUS_SETTLE);
+                }
+                // Typing into a field means filling it, not appending to whatever a search
+                // box still holds; into a document, it means writing at its end, not where
+                // the click happened to land.
+                let named = target_of(a).and(landing.element.as_ref());
+                match named.map(|e| e.role.as_str()) {
+                    Some("edit" | "combobox") => {
+                        input.key(&Chord::new(vec![Modifier::Ctrl], Key::Char('a')))?;
+                        if text.is_empty() {
+                            input.key(&Chord::new(vec![], Key::Backspace))?;
+                            return Ok(None);
+                        }
+                    }
+                    Some("document") => {
+                        input.key(&Chord::new(vec![Modifier::Ctrl], Key::End))?;
+                    }
+                    _ => {}
+                }
+            }
+            put_in(input, text, paste)?;
+        }
+        Action::Key(chord) => input.key(chord)?,
+        Action::Scroll {
+            target,
+            dir,
+            amount,
+        } => {
+            if target.is_some() {
+                input.pointer_move(at(0)?, glide)?;
+            }
+            let n = *amount as i32;
+            let (dx, dy) = match dir {
+                ScrollDir::Up => (0, n),
+                ScrollDir::Down => (0, -n),
+                ScrollDir::Left => (-n, 0),
+                ScrollDir::Right => (n, 0),
+            };
+            input.scroll(dx, dy)?;
+        }
+        Action::Drag { .. } => {
+            input.pointer_move(at(0)?, glide)?;
+            input.button(MouseButton::Left, true)?;
+            let r = input.pointer_move(at(1)?, Motion::Glide { ms: 200 });
+            input.button(MouseButton::Left, false)?;
+            r?;
+        }
+        Action::Focus(name) => {
+            return Ok(Some(match input.focus_window(name)? {
+                Some(title) => format!("{a}  # focused \"{title}\""),
+                None => format!("{a}  # no window title matched"),
+            }));
+        }
+        _ => {}
+    }
+    Ok(None)
+}
+
+/// Types `text`, or pastes it when it is long. The line breaks at its end are pressed as
+/// Enter either way, since that is what they are for.
+fn put_in<I: Injector>(input: &mut I, text: &str, paste: bool) -> Result<()> {
+    let body = text.trim_end_matches('\n');
+    let chars = body.chars().count();
+    let long = chars >= PASTE_MIN_CHARS || (body.contains('\n') && chars >= PASTE_MIN_CHARS_LINES);
+    if paste && long && input.paste_text(body)? {
+        for _ in 0..text.len() - body.len() {
+            input.key(&Chord::new(vec![], Key::Enter))?;
+        }
+        return Ok(());
+    }
+    if !text.is_empty() {
+        input.type_text(text)?;
+    }
+    Ok(())
+}
+
+/// Letters and digits only, lowercase: what is left when a field formats what was typed.
+fn bare(s: &str) -> String {
+    s.chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
