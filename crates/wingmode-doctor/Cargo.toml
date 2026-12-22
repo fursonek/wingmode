@@ -1,0 +1,25 @@
+[package]
+name = "wingmode-doctor"
+description = "Is this computer ready to fly, and where does data go: the checks behind `wingmode doctor` and the app."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[dependencies]
+wingmode-core.workspace = true
+wingmode-agent.workspace = true
+wingmode-config.workspace = true
+wingmode-models.workspace = true
+wingmode-voice.workspace = true
+tokio.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+wingmode-capture.workspace = true
+wingmode-input.workspace = true
+wingmode-a11y.workspace = true
+
+[lints]
+workspace = true

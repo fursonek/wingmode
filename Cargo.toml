@@ -24,6 +24,8 @@ wingmode-safety = { path = "crates/wingmode-safety" }
 wingmode-flightlog = { path = "crates/wingmode-flightlog" }
 wingmode-a11y = { path = "crates/wingmode-a11y" }
 wingmode-voice = { path = "crates/wingmode-voice" }
+wingmode-doctor = { path = "crates/wingmode-doctor" }
+wingmode-mcp = { path = "crates/wingmode-mcp" }
 
 anthropic = { version = "0.3.0", default-features = false, features = ["rustls", "http2"] }
 ab_glyph = "0.2.33"
