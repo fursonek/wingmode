@@ -16,9 +16,10 @@ pub use frame::{Frame, MonitorId, MonitorInfo};
 pub use geometry::{Point, Rect};
 pub use names::{app_name, app_word};
 pub use traits::{
-    Foreground, Injector, Motion, PlanReply, PlanRequest, Provider, ScreenSource, Usage,
+    Foreground, Injector, Motion, PlanReply, PlanRequest, Price, Provider, ScreenSource, ToolInfo,
+    Tools, Usage,
 };
-pub use tree::{NoTree, UiElement, UiSnapshot, UiTree};
+pub use tree::{NoTree, UiElement, UiSnapshot, UiTree, WindowInfo, hidden_parts, windows_text};
 
 /// Characters that can hide, spoof, or reorder text in terminals, prompts, or UI labels
 /// (Unicode bidi controls and invisible format characters; emoji ZWJ `\u{200D}` is kept).
