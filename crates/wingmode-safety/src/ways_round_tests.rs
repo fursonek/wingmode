@@ -363,3 +363,15 @@ fn a_letter_on_a_web_page_is_a_shortcut_of_the_page() {
     let yes = key(&[], Key::Char('y'));
     assert_eq!(fresh(&yes, &video), RiskClass::Delete);
 }
+
+#[test]
+fn opening_an_uninstaller_asks_wherever_the_word_stands() {
+    let here = Context::new("explorer.exe", "Program Manager");
+    for (app, class) in [
+        ("Uninstall Spotify", RiskClass::Delete),
+        ("Spotify uninstall", RiskClass::Delete),
+        ("Spotify", RiskClass::Safe),
+    ] {
+        assert_eq!(fresh(&Action::Open(app.into()), &here), class, "{app}");
+    }
+}

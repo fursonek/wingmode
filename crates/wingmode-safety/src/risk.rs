@@ -12,7 +12,7 @@ use crate::keys::{chord, enter_here, typed_at_button};
 use crate::lists::*;
 use crate::press::{click_on, opens, press, press_blind, quoted};
 use crate::selection::{Picked, same_place};
-use crate::words::{denied_word, names, norm};
+use crate::words::{denied_word, mentions, names, norm};
 
 /// The rules' verdict on one action.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -131,7 +131,7 @@ fn open(what: &str) -> Assessment {
     if RISKY_RUN_NAMES.contains(&w.trim_end_matches(".exe")) {
         return Assessment::of(RiskClass::Run, format!("\"{w}\" can run commands"));
     }
-    if names(&w, DELETE_WORDS).is_some() {
+    if mentions(&w, DELETE_WORDS).is_some() {
         return Assessment::of(RiskClass::Delete, format!("\"{w}\" removes something"));
     }
     Assessment::safe()
