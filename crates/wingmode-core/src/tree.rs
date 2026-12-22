@@ -91,6 +91,36 @@ fn clip_to(s: &str, max: usize) -> String {
     }
 }
 
+fn has_scheme(v: &str) -> bool {
+    let v = v.to_ascii_lowercase();
+    [
+        "http://",
+        "https://",
+        "file://",
+        "chrome:",
+        "edge:",
+        "brave:",
+        "opera:",
+        "vivaldi:",
+        "about:",
+        "view-source:",
+    ]
+    .iter()
+    .any(|s| v.starts_with(s))
+}
+
+/// An address bar without the scheme: `mail.google.com/mail/u/0/#inbox`.
+fn looks_like_host(v: &str) -> bool {
+    let host = v.split(['/', '?', '#', ':']).next().unwrap_or_default();
+    host.contains('.')
+        && !host.starts_with('.')
+        && !host.ends_with('.')
+        && !v.contains(char::is_whitespace)
+        && host
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, '.' | '-'))
+}
+
 fn clip_doc(s: &str) -> String {
     let s = s
         .replace("\r\n", "\n")
