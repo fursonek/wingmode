@@ -1,8 +1,8 @@
 //! The tray icon, one Wingmode per session, and starting with Windows.
 //!
-//! The icon lives on its own thread with a hidden window that pumps its messages. Clicking it
-//! opens the bar; its menu opens the bar on a panel, stops a flight or quits. A second launch
-//! finds the hidden window by its class and asks it to open the bar, then exits.
+//! The icon lives on its own thread with a hidden window that pumps its messages. A click opens
+//! the Island to type in; the menu opens the window, stops a flight or quits. A second launch
+//! finds the hidden window by its class, clicks it, so to speak, and exits.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -17,24 +17,26 @@ use windows::Win32::System::Registry::{
 };
 use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::Shell::{
-    NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW, Shell_NotifyIconW,
+    NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW,
+    Shell_NotifyIconW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreateIcon, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
     DispatchMessageW, FindWindowW, GetCursorPos, GetMessageW, HICON, MF_GRAYED, MF_SEPARATOR,
     MF_STRING, MSG, PostMessageW, RegisterClassW, RegisterWindowMessageW, SetForegroundWindow,
     TPM_BOTTOMALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, TranslateMessage, WM_APP,
-    WM_CLOSE, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP, WNDCLASSW, WS_OVERLAPPED,
+    WM_CLOSE, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP,
+    WM_SETTINGCHANGE, WNDCLASSW, WS_OVERLAPPED,
 };
-use windows::core::{PCWSTR, w};
+use windows::core::{HSTRING, PCWSTR, w};
 
-use crate::win::{self, Hwnd, Shortcut};
+use crate::win::{Hwnd, Shortcut};
 
-/// What the tray asks of the app. The window is already in front when one arrives.
+/// What the tray asks of the app.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrayCmd {
     Open,
-    History,
+    Flights,
     Settings,
     Stop,
 }
@@ -186,8 +188,8 @@ unsafe fn make_icon(rgba: &[u8], size: u32) -> HICON {
     }
 }
 
-unsafe fn add_icon(hwnd: HWND) {
-    let Some(s) = STATE.get() else { return };
+/// The icon and its tooltip, which names the shortcut.
+fn icon_data(hwnd: HWND, s: &State) -> NOTIFYICONDATAW {
     let mut data = NOTIFYICONDATAW {
         cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
         hWnd: hwnd,
@@ -197,37 +199,73 @@ unsafe fn add_icon(hwnd: HWND) {
         hIcon: HICON(s.icon as *mut _),
         ..Default::default()
     };
-    let tip: Vec<u16> = "Wingmode · Ctrl Space".encode_utf16().collect();
-    data.szTip[..tip.len()].copy_from_slice(&tip);
-    // SAFETY: `data` describes our own window and icon.
-    unsafe {
-        let _ = Shell_NotifyIconW(NIM_ADD, &data);
+    let tip = format!("Wingmode · {}", s.shortcut.label());
+    write_text(&mut data.szTip, &tip);
+    data
+}
+
+/// Copies `text` into a fixed field. The last place stays zero: the text must end.
+fn write_text(field: &mut [u16], text: &str) {
+    let room = field.len() - 1;
+    for (to, from) in field[..room].iter_mut().zip(text.encode_utf16()) {
+        *to = from;
     }
 }
 
-/// Brings the bar up over whatever is on screen and tells the app why.
-fn open(s: &State, cmd: TrayCmd) {
-    let prev = win::foreground();
-    if prev != s.main && !prev.is_null() {
-        s.shortcut.previous.store(prev.0, Ordering::SeqCst);
+/// A Windows notification from the tray icon. False while there is no icon yet.
+pub fn notify(title: &str, text: &str) -> bool {
+    let Some(s) = STATE.get() else { return false };
+    let hwnd = *s.tray.lock().unwrap_or_else(|e| e.into_inner());
+    if hwnd == 0 {
+        return false;
     }
-    win::bring_to_front(s.main);
-    s.shortcut.opened.store(true, Ordering::SeqCst);
+    let mut data = icon_data(HWND(hwnd as *mut _), s);
+    data.uFlags |= NIF_INFO;
+    write_text(&mut data.szInfoTitle, title);
+    write_text(&mut data.szInfo, text);
+    // SAFETY: as in `add_icon`.
+    unsafe { Shell_NotifyIconW(NIM_MODIFY, &data).as_bool() }
+}
+
+unsafe fn add_icon(hwnd: HWND) {
+    let Some(s) = STATE.get() else { return };
+    // SAFETY: the data describes our own window and icon.
+    unsafe {
+        let _ = Shell_NotifyIconW(NIM_ADD, &icon_data(hwnd, s));
+    }
+}
+
+/// The shortcut changed: say the new keys in the tooltip.
+pub fn refresh_tip() {
+    let Some(s) = STATE.get() else { return };
+    let hwnd = *s.tray.lock().unwrap_or_else(|e| e.into_inner());
+    if hwnd != 0 {
+        // SAFETY: as in `add_icon`.
+        unsafe {
+            let _ = Shell_NotifyIconW(NIM_MODIFY, &icon_data(HWND(hwnd as *mut _), s));
+        }
+    }
+}
+
+/// Tells the app what was picked.
+fn send(s: &State, cmd: TrayCmd) {
+    s.shortcut.remember_front();
     let _ = s.tx.lock().unwrap_or_else(|e| e.into_inner()).send(cmd);
     (s.repaint)();
 }
 
 unsafe fn menu(hwnd: HWND, s: &State) {
     const OPEN: usize = 1;
-    const HISTORY: usize = 2;
+    const FLIGHTS: usize = 2;
     const SETTINGS: usize = 3;
     const STOP: usize = 4;
     const QUIT: usize = 5;
     // SAFETY: a popup menu owned and destroyed here.
     unsafe {
         let Ok(m) = CreatePopupMenu() else { return };
-        let _ = AppendMenuW(m, MF_STRING, OPEN, w!("Open Wingmode\tCtrl+Space"));
-        let _ = AppendMenuW(m, MF_STRING, HISTORY, w!("Flight history"));
+        let open_label = HSTRING::from(format!("Open Wingmode\t{}", s.shortcut.label()));
+        let _ = AppendMenuW(m, MF_STRING, OPEN, &open_label);
+        let _ = AppendMenuW(m, MF_STRING, FLIGHTS, w!("History"));
         let _ = AppendMenuW(m, MF_STRING, SETTINGS, w!("Settings"));
         let _ = AppendMenuW(m, MF_SEPARATOR, 0, None);
         let flying = s.shortcut.flying.load(Ordering::SeqCst);
@@ -255,10 +293,10 @@ unsafe fn menu(hwnd: HWND, s: &State) {
         let _ = PostMessageW(Some(hwnd), WM_NULL, WPARAM(0), LPARAM(0));
         let _ = DestroyMenu(m);
         match picked.0 as usize {
-            OPEN => open(s, TrayCmd::Open),
-            HISTORY => open(s, TrayCmd::History),
-            SETTINGS => open(s, TrayCmd::Settings),
-            STOP => open(s, TrayCmd::Stop),
+            OPEN => send(s, TrayCmd::Open),
+            FLIGHTS => send(s, TrayCmd::Flights),
+            SETTINGS => send(s, TrayCmd::Settings),
+            STOP => send(s, TrayCmd::Stop),
             QUIT => {
                 QUITTING.store(true, Ordering::SeqCst);
                 let _ = PostMessageW(
@@ -277,12 +315,14 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
     if let Some(s) = STATE.get() {
         match msg {
             WM_TRAY => match lp.0 as u32 {
-                WM_LBUTTONUP => open(s, TrayCmd::Open),
+                WM_LBUTTONUP => send(s, TrayCmd::Open),
                 // SAFETY: our own window, on its own thread.
                 WM_RBUTTONUP => unsafe { menu(hwnd, s) },
                 _ => {}
             },
-            WM_OPEN => open(s, TrayCmd::Open),
+            WM_OPEN => send(s, TrayCmd::Open),
+            // Another resolution, scale or main monitor: the Island moves there.
+            WM_DISPLAYCHANGE | WM_SETTINGCHANGE | WM_DPICHANGED => (s.repaint)(),
             // Explorer restarted: put the icon back.
             m if m == s.taskbar_created && m != 0 => unsafe { add_icon(hwnd) },
             _ => {}
