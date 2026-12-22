@@ -152,9 +152,7 @@ impl<T: UiTree, I: Injector, O: Operator> Cockpit<'_, T, I, O> {
         now: &Foreground,
         page: Option<&str>,
     ) -> std::result::Result<(), String> {
-        // Titles count unread messages and mark what is not saved.
-        let words = |t: &str| t.chars().filter(|c| c.is_alphabetic()).collect::<String>();
-        if words(&then.title) == words(&now.title) {
+        if says(&then.title) == says(&now.title) {
             return Ok(());
         }
         let place = |url: &str| url.split(['?', '#']).next().map(str::to_string);
@@ -428,6 +426,20 @@ fn put_in<I: Injector>(input: &mut I, text: &str, paste: bool) -> Result<()> {
         input.type_text(text)?;
     }
     Ok(())
+}
+
+/// What a title says besides counting unread messages and marking what is not saved:
+/// `general - Acme - 1 new item - Slack`, `(3) Inbox`, `● main.rs`.
+fn says(title: &str) -> String {
+    let parts = title.split(['|', '•', '·']).flat_map(|p| p.split(" - "));
+    // "1 new item", but not "2026 budget.xlsx".
+    let counts = |p: &str| {
+        let first = p.split_whitespace().next().unwrap_or_default();
+        (1..=3).contains(&first.len()) && first.chars().all(|c| c.is_ascii_digit())
+    };
+    let named = parts.enumerate().filter(|(i, p)| *i == 0 || !counts(p));
+    let letters = |p: &str| p.chars().filter(|c| c.is_alphabetic()).collect::<String>();
+    named.map(|(_, p)| letters(p)).collect()
 }
 
 /// Letters and digits only, lowercase: what is left when a field formats what was typed.

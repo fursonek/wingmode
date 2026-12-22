@@ -442,6 +442,26 @@ async fn a_yes_is_for_the_window_and_the_page_it_was_asked_about() {
 }
 
 #[tokio::test]
+async fn a_message_that_comes_in_does_not_void_a_yes() {
+    let sends = |now: &'static str| async move {
+        let desk = Desk::new("slack.exe", "general (Channel) - Acme - Slack").with(|w| {
+            w.focused = Some(el("edit", "Message to general"));
+        });
+        let mut who = Person::new(true);
+        let later = desk.clone();
+        who.on_ask = Some(Box::new(move || {
+            later.change(|w| w.front.title = now.into())
+        }));
+        let model = Model::says(&["key enter", "done"]);
+        flight(&desk, &model, &mut who, &opts()).await;
+        desk.log().contains(&"key enter".to_string())
+    };
+    assert!(sends("general (Channel) - Acme - 1 new item - Slack").await);
+    assert!(sends("(2) general (Channel) - Acme - Slack").await);
+    assert!(!sends("random (Channel) - Acme - Slack").await);
+}
+
+#[tokio::test]
 async fn a_focus_that_found_nothing_drops_the_rest_of_the_reply() {
     let desk = Desk::new("notepad.exe", "Diary - Notepad").with(|w| w.stays = true);
     let model = Model::says(&["focus \"Budget\"\ntype \"1200\"", "done"]);
