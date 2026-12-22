@@ -524,3 +524,35 @@ fn typing_at_a_file_and_a_still_drag_are_clicks_too() {
         folder.again = false;
     }
 }
+
+#[test]
+fn marking_text_and_framing_files_press_nothing() {
+    let px = |x| Target::Pixel(Point::new(x, 200));
+    let drag = Action::Drag {
+        from: px(100),
+        to: px(400),
+    };
+    let mut page = Context::new("chrome.exe", "News - Google Chrome");
+    page.dragged = el("text", "A story");
+    page.element = el("link", "Install Python on Windows");
+    assert_eq!(fresh(&drag, &page), RiskClass::Safe);
+    // Down and up on one button is a click.
+    page.dragged = page.element.clone();
+    assert_eq!(fresh(&drag, &page), RiskClass::Run);
+
+    let mut folder = Context::new("explorer.exe", "Downloads - File Explorer");
+    folder.element = el("listitem", "setup.exe");
+    folder.dragged = el("list", "Items View");
+    let mut g = Gate::new();
+    assert_eq!(asks(&mut g, &drag, &folder), RiskClass::Safe);
+    // One of the framed files may be a program; one that was moved is what it is.
+    let enter = key(&[], Key::Enter);
+    let mut then = Context::new("explorer.exe", "Downloads - File Explorer");
+    then.focused = el("listitem", "notes.txt");
+    assert_eq!(asks(&mut g, &enter, &then), RiskClass::Run);
+    folder.dragged = el("listitem", "notes.txt");
+    folder.element = el("listitem", "Invoices");
+    let mut g = Gate::new();
+    assert_eq!(asks(&mut g, &drag, &folder), RiskClass::Safe);
+    assert_eq!(asks(&mut g, &enter, &then), RiskClass::Safe);
+}

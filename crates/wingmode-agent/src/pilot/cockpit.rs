@@ -453,7 +453,7 @@ impl<'a, T: UiTree, I: Injector, O: Operator> Cockpit<'a, T, I, O> {
             self.tree,
             a,
             &place,
-            landing.element.as_ref(),
+            &landing,
             (&self.waypoint, &self.opts.policy),
             budget,
         );

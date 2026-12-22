@@ -61,6 +61,8 @@ pub(super) struct Landing {
     pub points: Vec<Point>,
     /// The element it names, or what is on screen under its (last) point.
     pub element: Option<UiElement>,
+    /// What a drag starts on.
+    pub from: Option<UiElement>,
 }
 
 impl Seen {
@@ -110,6 +112,9 @@ impl Seen {
     pub fn land<T: UiTree>(&self, tree: &mut T, a: &Action, budget: Duration) -> Result<Landing> {
         let mut l = Landing::default();
         for t in targets(a) {
+            if let Some(p) = l.points.last().copied() {
+                l.from = l.element.take().or_else(|| self.under(tree, p));
+            }
             match t {
                 Target::Pixel(_) if self.overview => {
                     return Err(Error::Other(
@@ -181,10 +186,11 @@ impl Seen {
         tree: &mut T,
         a: &Action,
         place: &Place,
-        element: Option<&UiElement>,
+        landing: &Landing,
         (waypoint, policy): (&str, &Policy),
         budget: Duration,
     ) -> Context {
+        let element = landing.element.as_ref();
         let mut ctx = Context::new(place.app.clone(), place.title.clone());
         ctx.console = place.console;
         ctx.intent = waypoint.to_string();
@@ -197,6 +203,7 @@ impl Seen {
             // Nothing is known of that window but what is under the pointer.
             ctx.page = place.page.clone();
             ctx.element = element.map(|e| judged(e, true));
+            ctx.dragged = landing.from.as_ref().map(|e| judged(e, true));
             return ctx;
         }
 
@@ -242,6 +249,7 @@ impl Seen {
         }
         let in_page = |e: &UiElement| !browser || snap.in_page(e);
         ctx.element = element.map(|e| judged(e, in_page(e)));
+        ctx.dragged = landing.from.as_ref().map(|e| judged(e, in_page(e)));
         ctx.focused = focused.as_ref().map(|e| judged(e, in_page(e)));
         ctx
     }

@@ -115,6 +115,8 @@ pub struct Context {
     pub console: bool,
     /// What the action lands on: the element it names, or what is under its point.
     pub element: Option<Element>,
+    /// Where a drag starts. `None`: nobody could tell.
+    pub dragged: Option<Element>,
     /// What has the keyboard, for keys and for typing without a target.
     pub focused: Option<Element>,
     /// The address of the web page in front, when there is one.

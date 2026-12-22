@@ -163,8 +163,11 @@ impl Selection {
                 Some(e) => as_picked(e, ctx),
                 None => None,
             },
-            // A frame drawn around files selects them.
-            Action::Drag { .. } => Some(Picked::Several),
+            // A frame drawn around files selects them; a file that is moved is selected itself.
+            Action::Drag { .. } => match &ctx.dragged {
+                Some(e) if e.kind() == Kind::Picks => as_picked(e, ctx),
+                _ => Some(Picked::Several),
+            },
             Action::Key(c) => match &ctx.focused {
                 Some(e) if e.is_field() => return,
                 _ if selects_more(c) => Some(Picked::Several),

@@ -7,7 +7,7 @@
 use wingmode_core::{Action, Key, Modifier, MouseButton, RiskClass, Target};
 
 use crate::commands::{self, Then, Written};
-use crate::context::{Context, Element};
+use crate::context::{Context, Element, Kind};
 use crate::keys::{chord, enter_here, tabs_onto_a_button, typed_at_button};
 use crate::lists::*;
 use crate::press::{click_on, press, quoted};
@@ -241,14 +241,21 @@ fn judge(a: &Action, ctx: &Context) -> Assessment {
                     Assessment::of(RiskClass::Delete, format!("this drops it into \"{w}\""))
                 }
                 _ if nowhere => click_on(element, true, ctx),
-                Some(e) if ctx.app_in(FILE_MANAGERS) && commands::is_program(e, ctx) => {
+                // A frame drawn from an empty place selects; a file dropped on a program runs it.
+                Some(e)
+                    if ctx.app_in(FILE_MANAGERS)
+                        && ctx.dragged.as_ref().is_none_or(|d| d.kind() == Kind::Picks)
+                        && commands::is_program(e, ctx) =>
+                {
                     Assessment::of(
                         RiskClass::Run,
                         format!("dropping something on \"{}\" runs it", quoted(e)),
                     )
                 }
-                Some(e) => press(e, ctx),
-                None => Assessment::safe(),
+                // Within one button it is a press. Anything else, such as marking a text that
+                // ends on a link, presses nothing.
+                Some(e) if ctx.dragged.as_ref().is_none_or(|d| d == e) => press(e, ctx),
+                _ => Assessment::safe(),
             }
         }
         _ => Assessment::safe(),
