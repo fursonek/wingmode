@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Installs Wingmode for one person, without administrator rights. Built by build.ps1. -->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="Wingmode" Manufacturer="Wingmode contributors" Version="$(Version)"
+           UpgradeCode="7C0E2C0B-5C0B-4E0C-9F51-0B9C7D7F8E21" Scope="perUser" Compressed="yes">
+    <SummaryInformation Description="The open-source agent that flies your desktop." />
+    <MajorUpgrade DowngradeErrorMessage="A newer Wingmode is installed already." />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+
+    <Icon Id="Wingmode.ico" SourceFile="$(Root)\brand\assets\wingmode.ico" />
+    <Property Id="ARPPRODUCTICON" Value="Wingmode.ico" />
+    <Property Id="ARPNOMODIFY" Value="1" />
+
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="Programs" Name="Programs">
+        <Directory Id="INSTALLFOLDER" Name="Wingmode" />
+      </Directory>
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder" />
+
+    <Feature Id="Main">
+      <ComponentGroupRef Id="Files" />
+    </Feature>
+
+    <ComponentGroup Id="Files" Directory="INSTALLFOLDER">
+      <Component Id="App" Guid="1E4B6C0A-0D0E-4B52-8B0E-1D8F6A1B2C31">
+        <File Id="AppExe" Source="$(Bin)\wingmode-app.exe" />
+        <Shortcut Id="StartMenu" Name="Wingmode" Directory="ProgramMenuFolder"
+                  Description="Tell your desktop what to do" Icon="Wingmode.ico"
+                  WorkingDirectory="INSTALLFOLDER" />
+        <RegistryValue Root="HKCU" Key="Software\Wingmode" Name="App" Type="integer" Value="1"
+                       KeyPath="yes" />
+        <RemoveFolder Id="RemoveInstallFolder" Directory="INSTALLFOLDER" On="uninstall" />
+        <!-- Only when nothing else is left in it. -->
+        <RemoveFolder Id="RemovePrograms" Directory="Programs" On="uninstall" />
+      </Component>
+      <Component Id="Cli" Guid="6B0A5B8D-97C5-4E0F-A2C1-3F0D9E7A5B42">
+        <File Id="CliExe" Source="$(Bin)\wingmode.exe" />
+        <Environment Id="Path" Name="PATH" Value="[INSTALLFOLDER]" Part="last" Action="set"
+                     System="no" />
+        <RegistryValue Root="HKCU" Key="Software\Wingmode" Name="Cli" Type="integer" Value="1"
+                       KeyPath="yes" />
+      </Component>
+      <Component Id="Licences" Guid="A5D3A0E4-2B7E-4C7F-8D0C-5E1B9C3D7F53">
+        <File Source="$(Root)\LICENSE-MIT" Name="LICENSE-MIT.txt" />
+        <File Source="$(Root)\LICENSE-APACHE" Name="LICENSE-APACHE.txt" />
+        <File Source="$(Notices)" Name="THIRD_PARTY_NOTICES.html" />
+        <RegistryValue Root="HKCU" Key="Software\Wingmode" Name="Licences" Type="integer"
+                       Value="1" KeyPath="yes" />
+      </Component>
+    </ComponentGroup>
+
+    <!-- "Start with Windows" is the app's own setting: take it back before the app goes. -->
+    <CustomAction Id="ForgetAutostart" FileRef="AppExe" ExeCommand="--no-autostart"
+                  Return="ignore" Execute="immediate" Impersonate="yes" />
+    <!-- Start it at the end of a first install that a person watched. -->
+    <CustomAction Id="StartApp" FileRef="AppExe" ExeCommand="" Return="asyncNoWait"
+                  Execute="immediate" Impersonate="yes" />
+    <InstallExecuteSequence>
+      <Custom Action="ForgetAutostart" Before="RemoveFiles"
+              Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+      <Custom Action="StartApp" After="InstallFinalize"
+              Condition="NOT Installed AND UILevel &gt; 2" />
+    </InstallExecuteSequence>
+  </Package>
+</Wix>
