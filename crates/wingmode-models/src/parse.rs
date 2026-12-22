@@ -351,6 +351,10 @@ pub fn parse_line(line: &str) -> Result<Option<Action>, String> {
             exactly(1)?;
             Action::Focus(string(0).ok_or("focus needs \"window or app\"")?)
         }
+        "open" => {
+            exactly(1)?;
+            Action::Open(string(0).ok_or("open needs \"app\" or \"https://...\"")?)
+        }
         "wait" => {
             exactly(1)?;
             Action::Wait {
@@ -654,6 +658,7 @@ mod tests {
             }),
             (arb_target(), arb_target()).prop_map(|(from, to)| Action::Drag { from, to }),
             arb_text().prop_map(Action::Focus),
+            arb_text().prop_map(Action::Open),
             (0..=30_000u32).prop_map(|ms| Action::Wait { ms }),
             arb_text().prop_map(Action::Waypoint),
             (0..5usize, arb_text()).prop_map(|(c, question)| Action::Hold {
