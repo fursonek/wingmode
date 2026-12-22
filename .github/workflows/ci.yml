@@ -18,7 +18,7 @@ env:
   RUSTFLAGS: -D warnings
 
 jobs:
-  check:
+  windows:
     name: fmt · clippy · test (windows)
     runs-on: windows-latest
     steps:
@@ -37,3 +37,25 @@ jobs:
             target/release/wingmode.exe
             target/release/wingmode-app.exe
           if-no-files-found: error
+
+  # What does not depend on Windows has to stay that way, for macOS and Linux later.
+  portable:
+    name: portable crates (linux)
+    runs-on: ubuntu-latest
+    env:
+      PORTABLE: >-
+        -p wingmode-core -p wingmode-safety -p wingmode-models -p wingmode-agent
+        -p wingmode-vision -p wingmode-theme -p wingmode-flightlog -p wingmode-config
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup show active-toolchain
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo clippy $PORTABLE --all-targets --locked
+      - run: cargo test $PORTABLE --locked
+
+  libraries:
+    name: licences · advisories
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: EmbarkStudios/cargo-deny-action@v2
