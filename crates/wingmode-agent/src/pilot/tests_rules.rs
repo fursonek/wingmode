@@ -409,6 +409,14 @@ async fn what_comes_up_under_the_pointer_is_not_pressed() {
     // The words on a button are the button.
     let (pressed, why) = click("Details", el("text", "Details"), true).await;
     assert!(pressed, "{why:?}");
+    // An app may answer with the page, or with the row the button is in.
+    let mut row = el("document", "Order 7");
+    let (pressed, why) = click("Send", row.clone(), true).await;
+    assert!(pressed, "{why:?}");
+    row.role = "listitem".into();
+    row.bounds = Rect::new(0, 90, 800, 50);
+    let (pressed, why) = click("Send", row, true).await;
+    assert!(pressed, "{why:?}");
 }
 
 #[tokio::test]

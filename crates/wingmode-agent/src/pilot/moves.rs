@@ -10,7 +10,7 @@ use wingmode_core::{
 use wingmode_safety::{Context, Permit, classify};
 
 use super::cockpit::{Cockpit, Flow, REST_DROPPED};
-use super::seen::{Landing, RERUN_TREE_BUDGET, Seen, is_secret, target_of};
+use super::seen::{Landing, RERUN_TREE_BUDGET, Seen, is_secret, presses, target_of};
 use super::{Operator, STOP_POLL};
 
 /// Brief pause after clicking an input field in real flights so slow apps accept focus before
@@ -288,9 +288,14 @@ impl Aim<'_> {
         let verdict = classify(self.a, &ctx);
         let more = verdict.refuse || verdict.class > self.permit.class();
         // A yes is for the control the person saw, not for its neighbour.
-        let named = now.actionable() && !now.name.is_empty();
+        let named = presses(&now) && !now.name.is_empty();
         let swapped = named && then.is_some_and(|t| !overlap(&t.name, &now.name));
-        if more || (swapped && self.permit.approved()) {
+        // An app may answer with the row a button is in.
+        let holds =
+            |t: &UiElement| now.bounds.contains(t.center()) && now.bounds.area() > t.bounds.area();
+        let by_id = target_of(self.a).is_some();
+        let around = by_id && then.is_some_and(holds);
+        if more || (swapped && !around && self.permit.approved()) {
             return Err(Error::Other(format!(
                 "{} \"{}\" came up under the pointer: look again",
                 now.role, now.name
@@ -298,7 +303,7 @@ impl Aim<'_> {
         }
         // Another control lies there. The one that was meant must at least still exist.
         if swapped
-            && target_of(self.a).is_some()
+            && by_id
             && let Some(t) = then
             && let Ok(fresh) = tree.snapshot(RERUN_TREE_BUDGET)
             && fresh.find_again(t).is_none_or(|t| !t.bounds.contains(p))

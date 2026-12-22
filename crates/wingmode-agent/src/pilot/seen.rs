@@ -276,6 +276,11 @@ fn judged(e: &UiElement, in_page: bool) -> Element {
     }
 }
 
+/// Whether a click on `e` goes to a control of its own, not to a page that holds others.
+pub(super) fn presses(e: &UiElement) -> bool {
+    e.actionable() && e.role != "document"
+}
+
 /// Whether a password or a code goes into `e`.
 pub(super) fn is_secret(e: &UiElement) -> bool {
     judged(e, true).is_secret()
