@@ -1,5 +1,6 @@
 //! Mouse and keyboard injection. OS code lives in `win/`; `coords` is pure and portable.
 
+pub mod apps;
 pub mod coords;
 
 #[cfg(windows)]
