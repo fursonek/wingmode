@@ -113,8 +113,15 @@ fn a_tab_does_not_carry_a_press_to_the_next_control() {
     let mut mail = Context::new("chrome.exe", "Compose - Google Chrome");
     mail.page = Some("https://mail.google.com/mail/u/0/#inbox".into());
     mail.focused = el("edit", "Message Body");
-    for text in ["Hi\t ", "Hi\t\n"] {
+    for text in ["Hi\t ", "Hi\t\n", "Hi\tx\n"] {
         assert_eq!(fresh(&types(text), &mail), RiskClass::Send, "{text:?}");
+        let mut by_id = mail.clone();
+        by_id.element = by_id.focused.take();
+        let fill = Action::Type {
+            target: Some(Target::Element(5)),
+            text: text.into(),
+        };
+        assert_eq!(fresh(&fill, &by_id), RiskClass::Send, "{text:?}");
     }
     assert_eq!(fresh(&types("Ann\tSmith Jr\t"), &mail), RiskClass::Safe);
     // Rows of a table and an indented text are not that.

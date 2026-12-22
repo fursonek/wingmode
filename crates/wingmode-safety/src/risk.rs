@@ -8,7 +8,7 @@ use wingmode_core::{Action, Key, Modifier, MouseButton, RiskClass, Target};
 
 use crate::commands::{self, Then, Written};
 use crate::context::{Context, Element, Kind};
-use crate::keys::{chord, enter_here, typed_at_button};
+use crate::keys::{chord, enter_here, tabs_onto_a_button, typed_at_button};
 use crate::lists::*;
 use crate::press::{click_on, opens, press, press_blind, quoted};
 use crate::selection::{Picked, same_place};
@@ -197,6 +197,7 @@ fn judge(a: &Action, ctx: &Context) -> Assessment {
                 Some(t) => click_on(element, matches!(t, Target::Pixel(_)), ctx),
                 None => typed_at_button(text, ctx),
             };
+            r = r.max(tabs_onto_a_button(text, field, ctx));
             if field.is_some_and(Element::is_secret) {
                 r = r.max(Assessment::secret("this is a password or code field"));
             } else if text.contains('\t') && ctx.password_near {

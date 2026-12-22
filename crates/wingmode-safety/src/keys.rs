@@ -236,12 +236,6 @@ fn answers(k: char) -> bool {
 /// keys.
 pub(crate) fn typed_at_button(text: &str, ctx: &Context) -> Assessment {
     let mut r = Assessment::safe();
-    if tabs_onto_a_button(text, ctx) {
-        r = Assessment::of(
-            RiskClass::Send,
-            "a Tab moves on to a control Wingmode did not see, and the key behind it presses it",
-        );
-    }
     let kind = ctx.focused.as_ref().map(Element::kind);
     let presses = matches!(kind, Some(Kind::Acts | Kind::Ticks));
     // A web page may draw a field as a plain box: words in it are words.
@@ -257,11 +251,18 @@ pub(crate) fn typed_at_button(text: &str, ctx: &Context) -> Assessment {
     }
 }
 
-/// Whether `text` leaves a field with a Tab and then types a space or Enter, which presses what
-/// comes next: often "Send". In a document or a table a Tab is part of the text.
-fn tabs_onto_a_button(text: &str, ctx: &Context) -> bool {
-    let behind = |s: &str| s.starts_with([' ', '\n', '\r']);
-    !ctx.writes_tabs(ctx.focused.as_ref()) && text.split('\t').skip(1).any(behind)
+/// Text for `field` that leaves it with a Tab and then types a space or Enter, which presses what
+/// comes next: often "Send". The pilot runs such a text part by part; this is for one that
+/// arrives whole.
+pub(crate) fn tabs_onto_a_button(text: &str, field: Option<&Element>, ctx: &Context) -> Assessment {
+    let presses = |s: &str| s.starts_with(' ') || s.contains(['\n', '\r']);
+    if ctx.writes_tabs(field) || !text.split('\t').skip(1).any(presses) {
+        return Assessment::safe();
+    }
+    Assessment::of(
+        RiskClass::Send,
+        "a Tab moves on to a control Wingmode did not see, and the key behind it presses it",
+    )
 }
 
 /// The keyboard is in a text field, such as a file's name while renaming it.

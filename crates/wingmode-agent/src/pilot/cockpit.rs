@@ -3,9 +3,10 @@
 use std::time::Duration;
 
 use wingmode_core::{
-    Action, Error, Injector, Key, Motion, Result, RiskClass, TaskOp, UiTree, Usage, app_name,
+    Action, Chord, Error, Injector, Key, Motion, MouseButton, Result, RiskClass, TaskOp, UiTree,
+    Usage, app_name,
 };
-use wingmode_safety::{Decision, Gate, Permit, Policy};
+use wingmode_safety::{Context, Decision, Gate, Permit, Policy};
 
 use super::guard::Guard;
 use super::history::tool_result;
@@ -246,7 +247,12 @@ impl<'a, T: UiTree, I: Injector, O: Operator> Cockpit<'a, T, I, O> {
             }
             _ => {
                 self.guard.acted = true;
-                return self.input_action(a, seen);
+                for part in self.parts(a, seen) {
+                    match self.input_action(&part, seen)? {
+                        Flow::Next => {}
+                        f => return Ok(f),
+                    }
+                }
             }
         }
         Ok(Flow::Next)
@@ -354,6 +360,51 @@ impl<'a, T: UiTree, I: Injector, O: Operator> Cockpit<'a, T, I, O> {
             why,
             secret,
         });
+    }
+
+    /// A text with Tabs in it, field by field: what follows a Tab goes to another control, and
+    /// the rules want to know which. Any other action as it is.
+    fn parts(&mut self, a: &Action, seen: &Seen) -> Vec<Action> {
+        let whole = vec![a.clone()];
+        let Action::Type { target, text } = a else {
+            return whole;
+        };
+        // Who approves every step sees the text once, not in pieces.
+        if !text.contains('\t') || self.opts.policy.ask_always {
+            return whole;
+        }
+        let front = self.input.foreground().unwrap_or_default();
+        let mut ctx = Context::new(front.app, front.title);
+        ctx.console = front.console;
+        ctx.page = seen.snap.page_url().map(str::to_string);
+        let field = match target_of(a) {
+            Some(id) => seen.snap.get(id).cloned(),
+            None => seen.focused(self.tree),
+        };
+        let field = field.map(|e| seen.judged(&e, &ctx.app));
+        if ctx.writes_tabs(field.as_ref()) {
+            return whole;
+        }
+        let mut parts = Vec::new();
+        for (i, piece) in text.split('\t').enumerate() {
+            if i > 0 {
+                parts.push(Action::Key(Chord::new(vec![], Key::Tab)));
+            }
+            match target.filter(|_| i == 0) {
+                // To step on from a field is not to empty it.
+                Some(target) if piece.is_empty() => parts.push(Action::Click {
+                    target,
+                    button: MouseButton::Left,
+                    count: 1,
+                }),
+                target if target.is_some() || !piece.is_empty() => parts.push(Action::Type {
+                    target,
+                    text: piece.into(),
+                }),
+                _ => {}
+            }
+        }
+        parts
     }
 
     fn input_action(&mut self, a: &Action, seen: &mut Seen) -> Result<Flow> {

@@ -572,3 +572,38 @@ async fn a_key_after_a_tab_is_judged_where_the_tab_went() {
         assert_eq!(desk.log(), ["key tab"]);
     }
 }
+
+#[tokio::test]
+async fn a_text_with_tabs_goes_in_field_by_field() {
+    for line in [
+        "type e1 \"Hi\\t\\n\"",
+        "type \"Hi\\t \"",
+        "type \"Hi\\t\\n\"",
+    ] {
+        let desk = letter_with("Send", 1);
+        desk.change(|w| w.snap.elements.swap(0, 1));
+        let mut who = Person::new(false);
+        flight(&desk, &Model::says(&[line]), &mut who, &opts()).await;
+        assert!(who.asked[0].starts_with("send "), "{line}: {:?}", who.asked);
+        assert!(desk.log().contains(&"key tab".to_string()), "{line}");
+    }
+    // From field to field nothing asks; in a document a Tab is a Tab.
+    let desk = letter_with("Subject", 1);
+    desk.change(|w| w.tab_goes_to = Some((el("edit", "Subject"), 1)));
+    let mut who = Person::new(false);
+    let model = Model::says(&["type \"ann@example.com\\tLunch on Friday\"\ndone"]);
+    flight(&desk, &model, &mut who, &opts()).await;
+    assert!(who.asked.is_empty(), "{:?}", who.asked);
+    let parts = ["type ann@example.com", "key tab", "type Lunch on Friday"];
+    assert_eq!(desk.log(), parts);
+    let desk = Desk::new("winword.exe", "Letter - Word")
+        .with(|w| w.focused = Some(el("document", "Page 1")));
+    flight(
+        &desk,
+        &Model::says(&["type \"a\\tb\"\ndone"]),
+        &mut who,
+        &opts(),
+    )
+    .await;
+    assert_eq!(desk.log(), ["type a\tb"]);
+}
