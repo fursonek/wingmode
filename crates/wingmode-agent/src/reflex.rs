@@ -92,13 +92,22 @@ fn shortcut(s: &str) -> Option<Action> {
 
 fn typed(s: &str, original: &str) -> Option<Action> {
     // Keep the person's own casing for the text.
-    let n = strip_any(s, &["type", "write", "wpisz", "napisz"])?.len();
-    let o = original.trim();
-    let text = o[o.len().saturating_sub(n)..].trim();
-    let text = text
-        .strip_prefix('"')
-        .and_then(|t| t.strip_suffix('"'))
-        .unwrap_or(text);
+    // "write" and "napisz" mostly mean a message to someone ("napisz do Feza na Discordzie"):
+    // those need the planner. They type here only with the text in quotes.
+    let (rest, quotes_only) = match strip_any(s, &["type", "wpisz"]) {
+        Some(r) => (r, false),
+        None => (strip_any(s, &["write", "napisz"])?, true),
+    };
+    // One word of the original goes with the verb; the rest is the text, spaces and all.
+    let (_, text) = original.trim().split_once(char::is_whitespace)?;
+    let text = text.trim();
+    let quoted = text.strip_prefix('"').and_then(|t| t.strip_suffix('"'));
+    let text = match quoted {
+        Some(t) => t,
+        // Unquoted text that names a person, an app or a place is a task, not text to type.
+        None if quotes_only || names_a_target(rest) => return None,
+        None => text,
+    };
     (!text.is_empty()).then(|| Action::Type {
         target: None,
         text: text.to_string(),
@@ -397,7 +406,24 @@ mod tests {
             one("wpisz \"Cześć\"", &s).as_deref(),
             Some("type \"Cześć\"")
         );
+        // Spaces inside stay, and letters of two bytes are no trouble.
+        assert_eq!(
+            one("wpisz  Żółć  i miód", &s).as_deref(),
+            Some("type \"Żółć  i miód\"")
+        );
         assert_eq!(one("open my email and reply to Anna", &s), None);
+        // A message to someone is a task for the planner, not text to type here.
+        assert_eq!(
+            one("Napisz do Feza na Discordzie, że za minutkę dzwonię.", &s),
+            None
+        );
+        assert_eq!(one("write to Anna in Slack that I'm late", &s), None);
+        assert_eq!(one("napisz cześć", &s), None);
+        assert_eq!(
+            one("napisz \"cześć\"", &s).as_deref(),
+            Some("type \"cześć\"")
+        );
+        assert_eq!(one("type hello in the search box", &s), None);
         assert_eq!(one("", &s), None);
     }
 
