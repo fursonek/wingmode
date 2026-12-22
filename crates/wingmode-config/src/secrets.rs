@@ -7,15 +7,28 @@ use wingmode_core::{Error, Result};
 pub enum Secret {
     Claude,
     OpenAi,
+    Gemini,
+    OpenRouter,
+    /// A local or self-hosted OpenAI-compatible server (Ollama, LM Studio, vLLM).
+    Local,
 }
 
 impl Secret {
-    pub const ALL: [Secret; 2] = [Secret::Claude, Secret::OpenAi];
+    pub const ALL: [Secret; 5] = [
+        Secret::Claude,
+        Secret::OpenAi,
+        Secret::Gemini,
+        Secret::OpenRouter,
+        Secret::Local,
+    ];
 
     pub fn from_word(word: &str) -> Option<Self> {
         match word.to_ascii_lowercase().as_str() {
             "claude" | "anthropic" => Some(Self::Claude),
             "openai" | "openai-compat" => Some(Self::OpenAi),
+            "gemini" | "google" => Some(Self::Gemini),
+            "openrouter" => Some(Self::OpenRouter),
+            "local" | "ollama" => Some(Self::Local),
             _ => None,
         }
     }
@@ -24,6 +37,9 @@ impl Secret {
         match self {
             Self::Claude => "claude",
             Self::OpenAi => "openai",
+            Self::Gemini => "gemini",
+            Self::OpenRouter => "openrouter",
+            Self::Local => "local",
         }
     }
 
@@ -215,7 +231,9 @@ mod tests {
     #[test]
     fn words() {
         assert_eq!(Secret::from_word("Anthropic"), Some(Secret::Claude));
-        assert_eq!(Secret::from_word("gemini"), None);
+        assert_eq!(Secret::from_word("gemini"), Some(Secret::Gemini));
+        assert_eq!(Secret::from_word("ollama"), Some(Secret::Local));
+        assert_eq!(Secret::from_word("mistral"), None);
     }
 
     #[cfg(windows)]
