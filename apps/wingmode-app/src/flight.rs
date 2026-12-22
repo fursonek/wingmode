@@ -5,39 +5,34 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 
 use wingmode_agent::{
     FlightEvent, FlightOptions, FlightReport, Logbook, Operator, Outcome, PhysicalApproval,
-    ReviewRequest, TierPolicy, fly,
+    ReviewRequest, fly,
 };
-use wingmode_core::{RiskClass, Usage};
-use wingmode_models::{AnyProvider, Claude, ClaudeConfig, OpenAiCompat, OpenAiCompatConfig};
-use wingmode_overlay::{Overlay, OverlayState};
+use wingmode_config::Settings;
+use wingmode_core::{Action, Error, Provider, RiskClass, Tools, Usage, app_name};
+use wingmode_mcp::client::Toolbox;
+use wingmode_models::{AnyProvider, Setup};
+use wingmode_overlay::Overlay;
 
-use crate::settings::Settings;
+use crate::model::PlanLine;
 
 /// The person's answer at a hold.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HoldAnswer {
     Approve,
-    /// Stop and hand the controls to the person.
-    EditFirst,
     Cancel,
 }
 
 pub struct HoldRequest {
     pub class: RiskClass,
     pub question: String,
-    /// The input action the hold covers, as an action line.
-    pub next: Option<String>,
-    /// Why the safety rules held.
-    pub why: String,
-    pub waypoint: u32,
-    /// The waypoint's words, if it has some.
-    pub waypoint_text: Option<String>,
-    /// The app in front when the card went up, as its exe name.
+    /// What a yes lets happen, in the safety gate's words.
+    pub deed: String,
+    /// The app in front when the card went up, by its name.
     pub app: Option<String>,
     /// When the card went up; it cancels by itself after [`HOLD_TIMEOUT`].
     pub shown: Instant,
@@ -49,15 +44,12 @@ pub const HOLD_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 
 impl HoldRequest {
     /// A hold nobody waits on, for `--demo`.
-    pub fn detached(class: RiskClass, question: &str, next: Option<&str>, waypoint: u32) -> Self {
+    pub fn detached(class: RiskClass, question: &str, deed: &str) -> Self {
         Self {
             class,
             question: question.into(),
-            next: next.map(Into::into),
-            why: "\"Send\" sends (matched \"send\")".into(),
-            waypoint,
-            waypoint_text: Some("Write the reply".into()),
-            app: Some("olk.exe".into()),
+            deed: deed.into(),
+            app: Some(app_name("olk.exe")),
             shown: Instant::now() - Duration::from_secs(48),
             reply: mpsc::channel().0,
         }
@@ -76,7 +68,7 @@ pub enum FromFlight {
     },
     Step(u32),
     Planned {
-        lines: Vec<String>,
+        plan: Vec<PlanLine>,
         usage: Usage,
         model_ms: u64,
     },
@@ -90,10 +82,14 @@ pub enum FromFlight {
         why: String,
     },
     Say(String),
+    /// Why a hold came to a no by itself.
+    Why(String),
+    /// The model could not answer; Wingmode asks again.
+    Retry(String),
     Hold(HoldRequest),
     Finished {
-        result: Result<FlightReport, String>,
-        /// The person took the controls (input, Esc, Stop or "Edit first").
+        result: Result<FlightReport, Error>,
+        /// The person took the controls (Esc twice, or Stop).
         taken_over: bool,
         /// This flight's number in the flight log.
         log_id: Option<i64>,
@@ -114,49 +110,25 @@ impl FlightHandle {
 pub struct FlightConfig {
     pub task: String,
     pub settings: Settings,
-    pub api_key: Option<String>,
+    pub setup: Setup,
     /// Earlier flights of this session, summed up.
     pub earlier: Vec<String>,
+    /// The only app the flight may see and touch.
+    pub only: Option<String>,
+    /// The person's MCP servers.
+    pub toolbox: Option<Arc<Toolbox>>,
 }
 
-fn provider(cfg: &FlightConfig) -> wingmode_core::Result<AnyProvider> {
-    // A developer override: an OpenAI-compatible endpoint from the environment.
-    if std::env::var("WINGMODE_BASE_URL").is_ok_and(|v| !v.is_empty()) {
-        return AnyProvider::from_env_with(|kind| match kind {
-            wingmode_models::ProviderKind::Claude => cfg.api_key.clone(),
-            wingmode_models::ProviderKind::OpenAiCompat => {
-                wingmode_config::Secret::OpenAi.get().ok().flatten()
-            }
-        });
-    }
-    let choice = cfg.settings.provider_choice();
-    if choice.id == "claude" {
-        let mut c = ClaudeConfig::from_env();
-        c.model = cfg.settings.model.clone();
-        c.effort = cfg.settings.effort.clone();
-        c.api_key = cfg.api_key.clone();
-        return Ok(AnyProvider::Claude(Claude::new(c)?));
-    }
-    let api_key = cfg
-        .api_key
-        .clone()
-        .or_else(|| wingmode_config::Secret::OpenAi.get().ok().flatten());
-    let oc = OpenAiCompatConfig {
-        base_url: cfg.settings.active_base_url().to_string(),
-        api_key,
-        model: cfg.settings.active_model().to_string(),
-        timeout: Duration::from_secs(45),
-    };
-    Ok(AnyProvider::OpenAiCompat(OpenAiCompat::new(oc)?))
-}
+/// How long a flight waits for MCP servers that are still starting.
+const TOOLS_PATIENCE: Duration = Duration::from_secs(10);
+/// How often a hold looks whether the person stopped the flight instead of answering.
+const HOLD_POLL: Duration = Duration::from_millis(40);
 
 struct AppOperator<'a> {
     tx: Sender<FromFlight>,
     stop: Arc<AtomicBool>,
     overlay: Option<&'a Overlay>,
     handover: Option<&'a wingmode_input::Handover>,
-    waypoint: u32,
-    waypoint_text: Option<String>,
     repaint: Arc<dyn Fn() + Send + Sync>,
     log: Logbook,
 }
@@ -167,11 +139,10 @@ impl AppOperator<'_> {
         (self.repaint)();
     }
 
-    fn show_agent(&self) {
+    /// The frame round the screen: up while Wingmode has the controls.
+    fn frame(&self, on: bool) {
         if let Some(o) = self.overlay {
-            o.set(OverlayState::Agent {
-                waypoint: self.waypoint_text.clone(),
-            });
+            o.show(on);
         }
     }
 
@@ -186,28 +157,25 @@ impl AppOperator<'_> {
 
 impl Operator for AppOperator<'_> {
     fn confirm(&mut self, req: &ReviewRequest) -> Option<PhysicalApproval> {
-        if let Some(o) = self.overlay {
-            o.set(OverlayState::Hold {
-                question: req.question.clone(),
-            });
-        }
+        self.frame(false);
         let (reply, answer) = mpsc::channel();
         self.send(FromFlight::Hold(HoldRequest {
             class: req.class,
             question: req.question.clone(),
-            next: Some(req.action.to_string()),
-            why: req.why.clone(),
-            waypoint: self.waypoint,
-            waypoint_text: self.waypoint_text.as_ref().map(|t| {
-                t.split_once(" · ")
-                    .map_or(t.as_str(), |(_, words)| words)
-                    .to_string()
-            }),
-            app: wingmode_input::foreground().map(|f| f.app),
+            deed: req.deed.clone(),
+            app: wingmode_input::foreground().map(|f| app_name(&f.app)),
             shown: Instant::now(),
             reply,
         }));
-        let a = answer.recv().unwrap_or(HoldAnswer::Cancel);
+        let a = loop {
+            match answer.recv_timeout(HOLD_POLL) {
+                Ok(a) => break a,
+                Err(RecvTimeoutError::Disconnected) => break HoldAnswer::Cancel,
+                // Stop, or Esc twice, while the card waits: no answer, and it stays taken.
+                Err(RecvTimeoutError::Timeout) if self.stop_requested() => return None,
+                Err(RecvTimeoutError::Timeout) => {}
+            }
+        };
         // Answering with the mouse or keyboard is not taking the controls.
         if let Some(h) = self.handover {
             h.reset();
@@ -218,17 +186,13 @@ impl Operator for AppOperator<'_> {
                 let yes = wingmode_input::physical_press_since(req.shown)
                     .and_then(|p| PhysicalApproval::from_press(p, req));
                 if yes.is_some() {
-                    self.show_agent();
+                    self.frame(true);
                 } else {
-                    self.send(FromFlight::Say(
+                    self.send(FromFlight::Why(
                         "No physical click or key press was seen, so the hold stays a no.".into(),
                     ));
                 }
                 yes
-            }
-            HoldAnswer::EditFirst => {
-                self.stop.store(true, Ordering::SeqCst);
-                None
             }
             HoldAnswer::Cancel => None,
         }
@@ -241,32 +205,50 @@ impl Operator for AppOperator<'_> {
     fn event(&mut self, ev: FlightEvent<'_>) {
         self.log.event(&ev);
         match ev {
-            FlightEvent::Step { n } => self.send(FromFlight::Step(n)),
+            FlightEvent::Step { n } => {
+                // The flight may have moved on to a window on another monitor.
+                if let (Some(o), Some((area, scale))) =
+                    (self.overlay, wingmode_capture::front_area())
+                {
+                    o.set_monitor(area, scale);
+                }
+                self.send(FromFlight::Step(n));
+            }
             FlightEvent::Planned {
                 actions,
+                deeds,
                 usage,
                 model,
                 ..
             } => self.send(FromFlight::Planned {
-                lines: actions.iter().map(|a| a.to_string()).collect(),
+                plan: actions
+                    .iter()
+                    .zip(deeds)
+                    .filter_map(|(a, deed)| match a {
+                        Action::Waypoint(text) => Some(PlanLine::Step(text.clone())),
+                        // The card says it already.
+                        Action::Say(_) | Action::Done => None,
+                        _ => Some(PlanLine::Act(deed.clone())),
+                    })
+                    .collect(),
                 usage,
                 model_ms: model.as_millis() as u64,
             }),
             FlightEvent::Waypoint { n, text } => {
-                self.waypoint = n;
-                self.waypoint_text = Some(format!("WP {n:02} · {text}"));
-                self.show_agent();
                 self.send(FromFlight::Waypoint {
                     n,
                     text: text.to_string(),
                 });
             }
-            FlightEvent::Act(a) => self.send(FromFlight::Act(a.to_string())),
+            FlightEvent::Act { deed, .. } => self.send(FromFlight::Act(deed.to_string())),
             FlightEvent::Skipped { action, why } => self.send(FromFlight::Skipped {
-                action: action.to_string(),
+                action: action.deed(None, true),
                 why: why.to_string(),
             }),
             FlightEvent::Say(s) => self.send(FromFlight::Say(s.to_string())),
+            FlightEvent::Retry { attempt, why } => self.send(FromFlight::Retry(format!(
+                "{why} Trying again ({attempt} of 3)."
+            ))),
             FlightEvent::Gate { .. } | FlightEvent::Tier(_) => {}
         }
     }
@@ -289,7 +271,7 @@ pub fn start(
                 let _ = tx.send(m);
                 repaint();
             };
-            let fail = |e: String| FromFlight::Finished {
+            let fail = |e: Error| FromFlight::Finished {
                 result: Err(e),
                 taken_over: false,
                 log_id: None,
@@ -301,20 +283,16 @@ pub fn start(
                 .build()
             {
                 Ok(rt) => rt,
-                Err(e) => return send(fail(e.to_string())),
+                Err(e) => return send(fail(Error::Other(e.to_string()))),
             };
-            let provider = match provider(&cfg) {
+            let provider = match cfg.setup.connect() {
                 Ok(p) => p,
-                Err(e) => return send(fail(e.to_string())),
+                Err(e) => return send(fail(e)),
             };
-            if let AnyProvider::Claude(c) = &provider
-                && let Err(e) = rt.block_on(c.check_credentials())
-            {
-                return send(fail(e.to_string()));
+            if let Err(e) = rt.block_on(provider.check_credentials()) {
+                return send(fail(e));
             }
-            if let AnyProvider::Claude(c) = &provider {
-                rt.spawn(c.warm());
-            }
+            rt.spawn(provider.warm());
             send(FromFlight::Started {
                 model: provider.model().to_string(),
                 live,
@@ -345,7 +323,7 @@ fn run_flight(
     repaint: Arc<dyn Fn() + Send + Sync>,
     rt: &tokio::runtime::Runtime,
 ) {
-    let finish = |result: Result<FlightReport, String>, taken_over: bool, log_id: Option<i64>| {
+    let finish = |result: Result<FlightReport, Error>, taken_over: bool, log_id: Option<i64>| {
         let _ = tx.send(FromFlight::Finished {
             result,
             taken_over,
@@ -353,10 +331,19 @@ fn run_flight(
         });
         repaint();
     };
-    let mon_idx = wingmode_capture::foreground_monitor_index();
-    let mut screen = match wingmode_capture::open_best(mon_idx) {
+    // A live flight needs the mouse to itself: the command line or an MCP client may have it.
+    let controls = if live {
+        match wingmode_input::Controls::take() {
+            Ok(c) => Some(c),
+            Err(e) => return finish(Err(e), false, None),
+        }
+    } else {
+        None
+    };
+    // The monitor of the window in front, following it if the flight moves to another one.
+    let mut screen = match wingmode_capture::Following::open() {
         Ok(s) => s,
-        Err(e) => return finish(Err(e.to_string()), false, None),
+        Err(e) => return finish(Err(e), false, None),
     };
     let overlay_ref = if live { overlay.as_deref() } else { None };
     if let Some(o) = overlay_ref {
@@ -383,7 +370,7 @@ fn run_flight(
         None
     };
     if let Some(o) = overlay_ref {
-        o.set(OverlayState::Agent { waypoint: None });
+        o.show(true);
     }
     // The key or click that started the flight is not a takeover.
     if let Some(h) = &handover {
@@ -391,28 +378,24 @@ fn run_flight(
         h.reset();
     }
 
-    let opts = FlightOptions {
-        live,
-        max_steps: cfg.settings.max_steps,
-        tier: match cfg.settings.sees.as_str() {
-            "pixels" => TierPolicy::Pixels,
-            "both" => TierPolicy::Both,
-            "tree" => TierPolicy::Tree,
-            _ => TierPolicy::Auto,
-        },
-        reflex: cfg.settings.reflex,
-        earlier: cfg.earlier.clone(),
-        ..FlightOptions::new(cfg.task.clone())
-    };
+    let log = Logbook::begin(&cfg.task, provider.model(), live);
+    let mut opts = FlightOptions::from_settings(&cfg.task, &cfg.settings, cfg.setup.price());
+    opts.earlier = cfg.earlier.clone();
+    opts.policy.only = cfg.only.clone();
+    if let Some(t) = &cfg.toolbox {
+        t.settle(TOOLS_PATIENCE);
+        opts.tools = Some(t.clone() as Arc<dyn Tools>);
+    }
+    if cfg.settings.traces {
+        opts.trace = wingmode_agent::trace::new_folder(log.flight_id());
+    }
     let mut op = AppOperator {
         tx: tx.clone(),
         stop: stop.clone(),
         overlay: overlay_ref,
         handover: handover.as_ref(),
-        waypoint: 0,
-        waypoint_text: None,
         repaint: repaint.clone(),
-        log: Logbook::begin(&cfg.task, provider.model(), live),
+        log,
     };
     let started = Instant::now();
     let result = rt.block_on(fly(
@@ -427,66 +410,19 @@ fn run_flight(
         || handover.as_ref().is_some_and(|h| h.taken().is_some())
         || matches!(&result, Ok(r) if r.outcome == Outcome::Stopped);
     let log_id = op.log.flight_id();
-    let result = result.map_err(|e| e.to_string());
-    std::mem::replace(&mut op.log, Logbook::off()).finish(&result);
+    std::mem::replace(&mut op.log, Logbook::off()).finish(
+        &result
+            .as_ref()
+            .map(Clone::clone)
+            .map_err(ToString::to_string),
+    );
     drop(op);
     drop(handover);
+    drop(controls);
     if let Some(o) = overlay_ref {
         // Control always comes back to the person at the end of a live flight.
-        o.set(OverlayState::You);
+        o.show(false);
     }
     tracing::info!(secs = started.elapsed().as_secs_f64(), "flight ended");
     finish(result, taken_over, log_id);
-}
-
-/// Checks a key against Claude on a worker thread; `done` gets the verdict.
-pub fn test_key(
-    key: Option<String>,
-    settings: &Settings,
-    done: impl FnOnce(Result<(), String>) + Send + 'static,
-) {
-    let provider_id = settings.provider_choice().id;
-    let model = settings.active_model().to_string();
-    let base_url = settings.active_base_url().to_string();
-    std::thread::spawn(move || {
-        let result = (|| {
-            let rt = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-                .map_err(|e| e.to_string())?;
-            if provider_id == "claude" {
-                let mut c = ClaudeConfig::from_env();
-                c.model = model;
-                c.api_key = key;
-                c.timeout = Duration::from_secs(15);
-                let claude = Claude::new(c).map_err(|e| e.to_string())?;
-                rt.block_on(claude.test_key()).map_err(|e| match e {
-                    wingmode_core::Error::Model(m) => m,
-                    e => e.to_string(),
-                })
-            } else {
-                use wingmode_core::{PlanRequest, Provider};
-                let oc = OpenAiCompatConfig {
-                    base_url,
-                    api_key: key,
-                    model,
-                    timeout: Duration::from_secs(15),
-                };
-                let client = OpenAiCompat::new(oc).map_err(|e| e.to_string())?;
-                let req = PlanRequest {
-                    system: "Reply with: done".into(),
-                    user: "ping".into(),
-                    image_jpeg: None,
-                    max_tokens: 16,
-                };
-                rt.block_on(client.plan(&req))
-                    .map(|_| ())
-                    .map_err(|e| match e {
-                        wingmode_core::Error::Model(m) => m,
-                        e => e.to_string(),
-                    })
-            }
-        })();
-        done(result);
-    });
 }
