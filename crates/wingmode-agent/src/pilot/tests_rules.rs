@@ -515,3 +515,22 @@ async fn two_pages_side_by_side_are_both_looked_at() {
     flight(&desk, &Model::says(&["click @540,215"]), &mut who, &opts()).await;
     assert!(who.asked[0].starts_with("pay "), "{:?}", who.asked);
 }
+
+#[tokio::test]
+async fn a_letter_on_a_button_asks_when_the_words_around_it_do() {
+    let words = |text: &str| {
+        let desk = Desk::new("player.exe", "Player").with(|w| {
+            w.snap.elements = vec![el("text", text), el("button", "Shuffle")];
+            w.snap.elements[0].bounds.y = 40;
+            w.focused = Some(el("button", "Shuffle"));
+        });
+        async move {
+            let mut who = Person::new(false);
+            flight(&desk, &Model::says(&["key s", "done"]), &mut who, &opts()).await;
+            who.asked
+        }
+    };
+    assert!(words("Now playing").await.is_empty());
+    let asked = words("Delete this file for good?").await;
+    assert!(asked[0].starts_with("delete "), "{asked:?}");
+}

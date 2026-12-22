@@ -349,3 +349,17 @@ fn writing_about_passwords_is_not_typing_one() {
         assert_eq!(el(role, name).unwrap().is_secret(), secret, "{name}");
     }
 }
+
+#[test]
+fn a_letter_on_a_web_page_is_a_shortcut_of_the_page() {
+    let mut video = Context::new("chrome.exe", "A film - YouTube - Google Chrome");
+    video.focused = el("button", "Play (k)");
+    for k in ['j', 't', 'k'] {
+        assert_eq!(fresh(&key(&[], Key::Char(k)), &video), RiskClass::Safe);
+    }
+    // On a button that asks, it may be the answer.
+    video.focused = el("button", "Yes");
+    video.around = "Delete this playlist?".into();
+    let yes = key(&[], Key::Char('y'));
+    assert_eq!(fresh(&yes, &video), RiskClass::Delete);
+}

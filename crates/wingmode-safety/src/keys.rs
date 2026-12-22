@@ -9,7 +9,7 @@ use crate::lists::*;
 use crate::press::{agreeing_to, intended, opens, press, quoted};
 use crate::risk::Assessment;
 use crate::selection::Picked;
-use crate::words::norm;
+use crate::words::{is_plain_answer, norm};
 
 // ---------- Enter ----------
 
@@ -203,10 +203,16 @@ fn space(ctx: &Context) -> Assessment {
     }
 }
 
-/// "Y" or Alt+Y answers a dialog whose button has the keyboard.
+/// "Y" or Alt+Y answers a dialog whose button has the keyboard. On a web page a letter is a
+/// shortcut of the page, unless the button asks for an answer.
 fn letter(k: char, ctx: &Context) -> Assessment {
+    let on_page = |e: &Element| ctx.app_in(BROWSERS) && e.in_page;
     match &ctx.focused {
-        Some(e) if e.kind() == Kind::Acts && answers(k) => {
+        Some(e)
+            if e.kind() == Kind::Acts
+                && answers(k)
+                && (is_plain_answer(&e.name) || !on_page(e)) =>
+        {
             if ctx.is_run_dialog() {
                 commands::run_dialog(ctx, Written::default())
             } else {

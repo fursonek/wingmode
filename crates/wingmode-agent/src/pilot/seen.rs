@@ -182,7 +182,11 @@ impl Seen {
         // kind of file a row is must be the current ones: a dialog may have opened, or a page
         // loaded, since the snapshot.
         let pressed = element.or(focused.as_ref());
-        let plain = pressed.is_some_and(|e| is_plain_answer(&e.name));
+        let by_letter = element.is_none() && is_letter(a);
+        let answers = |e: &UiElement| {
+            is_plain_answer(&e.name) || (by_letter && matches!(e.role.as_str(), "button" | "link"))
+        };
+        let plain = pressed.is_some_and(answers);
         // "Open" above a list is about the row that has the keyboard.
         let about = pressed
             .filter(|e| plain || row_of(&self.snap, e).is_some())
@@ -316,6 +320,15 @@ impl Place {
             console: f.console,
             ..Self::default()
         })
+    }
+}
+
+/// A key or a text that a dialog's button may take for its own letter: "Y" for "Yes".
+fn is_letter(a: &Action) -> bool {
+    match a {
+        Action::Type { target, .. } => target.is_none(),
+        Action::Key(c) => matches!(c.key, Key::Char(_)) && !c.has(Modifier::Ctrl),
+        _ => false,
     }
 }
 
