@@ -1,21 +1,25 @@
-//! The on-screen overlay that says who is flying: volt screen brackets and the
-//! "Wingmode has control" badge while Wingmode acts, "Holding · your OK" while it waits,
-//! and "You have control" when the person takes over.
+//! What Wingmode draws on screen: the Island (its floating UI, see [`island`]) and the frame of
+//! volt brackets round the screen while it has the controls.
 
-pub mod aero;
 #[cfg(windows)]
 pub mod aero_win;
-pub mod draw;
+mod frame;
+pub mod island;
+#[cfg(windows)]
+mod layered;
 pub mod mark;
 #[cfg(windows)]
-pub mod win;
+mod system;
+pub mod system_fonts;
+mod text;
 
-pub use aero::{
-    AeroBead, AeroFrame, AeroHit, AeroHold, AeroSnapshot, AeroView, BeadKind, HitTarget,
-    render_aero,
-};
 #[cfg(windows)]
 pub use aero_win::{AeroEvent, AeroState, AeroSurface};
-pub use draw::{OrbKind, OverlayState, render, render_orb, render_orb_phase};
 #[cfg(windows)]
-pub use win::{OrbOverlay, OrbPlacement, Overlay};
+pub use frame::Overlay;
+pub use island::{
+    Caption, Caret, FlySteps, FollowUp, HitTarget, IslandHit, IslandView, ListenLabel, ResultTone,
+    Speaker, StepRow, StepState, Tone, render_island, typing,
+};
+#[cfg(windows)]
+pub use system::{animations_enabled, app_is_running};
