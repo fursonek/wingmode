@@ -176,6 +176,11 @@ pub enum Action {
     Note(String),
     /// The model's own list of sub-tasks, shown to it every step.
     Task(TaskOp),
+    /// Call a tool of another program. `args` is a JSON object on one line.
+    Tool {
+        name: String,
+        args: String,
+    },
     Done,
 }
 
@@ -353,6 +358,7 @@ impl fmt::Display for Action {
                 f.write_str("note ")?;
                 write_quoted(f, text)
             }
+            Action::Tool { name, args } => write!(f, "tool {name} {args}"),
             Action::Done => f.write_str("done"),
         }
     }
