@@ -4,6 +4,7 @@ description = "The Wingmode flight log: every waypoint, action and safety decisi
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 publish.workspace = true
 repository.workspace = true
 

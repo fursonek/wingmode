@@ -4,6 +4,7 @@ description = "Wingmode brand tokens (colours, sizes) and fonts for the app and 
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 publish.workspace = true
 repository.workspace = true
 

@@ -4,6 +4,7 @@ description = "The Wingmode safety gate: risk classes, holds, and the Permit eve
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 publish.workspace = true
 repository.workspace = true
 

@@ -4,6 +4,7 @@ description = "Wingmode for the desktop: the command bar, the flight log, the re
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 publish.workspace = true
 build = "build.rs"
 repository.workspace = true

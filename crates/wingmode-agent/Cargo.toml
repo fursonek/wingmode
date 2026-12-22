@@ -4,6 +4,7 @@ description = "The Wingmode pilot: perceive, plan, act. No OS code and no UI cod
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 publish.workspace = true
 repository.workspace = true
 

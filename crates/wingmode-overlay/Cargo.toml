@@ -4,6 +4,7 @@ description = "The on-screen overlay: screen brackets, the control badge and the
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 publish.workspace = true
 repository.workspace = true
 
