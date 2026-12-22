@@ -15,13 +15,24 @@ pub struct EncodedImage {
     pub scale: f64,
     /// Top-left of the monitor on the virtual desktop.
     pub origin: Point,
+    /// The model points at this picture in thousandths of its size instead of pixels.
+    pub thousandths: bool,
 }
 
 impl EncodedImage {
-    /// Maps a point in image pixels to physical virtual-desktop pixels, clamped to the image.
+    /// Maps a point the model gave to physical virtual-desktop pixels, clamped to the image.
     pub fn to_desktop(&self, p: Point) -> Point {
-        let x = (p.x.clamp(0, self.width as i32 - 1) as f64 * self.scale).round() as i32;
-        let y = (p.y.clamp(0, self.height as i32 - 1) as f64 * self.scale).round() as i32;
+        let along = |v: i32, size: u32| -> f64 {
+            let last = f64::from(size.max(1) - 1);
+            let v = if self.thousandths {
+                f64::from(v) * f64::from(size) / 1000.0
+            } else {
+                f64::from(v)
+            };
+            v.clamp(0.0, last) * self.scale
+        };
+        let x = along(p.x, self.width).round() as i32;
+        let y = along(p.y, self.height).round() as i32;
         Point::new(self.origin.x + x, self.origin.y + y)
     }
 }
@@ -89,8 +100,61 @@ pub fn mask_rects<'a>(
 /// Downscales a BGRA frame so its long edge is at most `long_edge`, then JPEG-encodes it.
 pub fn encode_for_model(frame: &Frame, long_edge: u32, quality: u8) -> Result<EncodedImage> {
     let (w, h) = fit(frame.width, frame.height, long_edge);
-    let pixels: std::borrow::Cow<'_, [u8]> = if (w, h) == (frame.width, frame.height) {
-        std::borrow::Cow::Borrowed(&frame.data[..])
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get() as u32);
+    let bands = threads.min(MAX_BANDS).min(h / MIN_BAND).max(1);
+    Ok(EncodedImage {
+        jpeg: jpeg_in_bands(frame, (w, h), quality, bands)?,
+        width: w,
+        height: h,
+        scale: frame.width as f64 / w as f64,
+        origin: Point::new(frame.monitor.bounds.x, frame.monitor.bounds.y),
+        thousandths: false,
+    })
+}
+
+fn jpeg_in_bands(frame: &Frame, size: (u32, u32), quality: u8, bands: u32) -> Result<Vec<u8>> {
+    let (w, h) = size;
+    let block = block(quality);
+    if bands <= 1 || h <= block {
+        return jpeg_band(frame, size, 0..h, quality, 0);
+    }
+    let rows = h.div_ceil(block).div_ceil(bands) * block;
+    let blocks = w.div_ceil(block) * (rows / block);
+    let Ok(interval) = u16::try_from(blocks) else {
+        return jpeg_band(frame, size, 0..h, quality, 0);
+    };
+    let parts: Vec<Result<Vec<u8>>> = std::thread::scope(|s| {
+        let work: Vec<_> = (0..h)
+            .step_by(rows as usize)
+            .map(|y| {
+                let band = y..(y + rows).min(h);
+                s.spawn(move || jpeg_band(frame, size, band, quality, interval))
+            })
+            .collect();
+        work.into_iter()
+            .map(|t| {
+                t.join()
+                    .unwrap_or_else(|_| Err(Error::Other("jpeg: a band failed".into())))
+            })
+            .collect()
+    });
+    join_bands(parts.into_iter().collect::<Result<Vec<_>>>()?, h)
+        .ok_or_else(|| Error::Other("jpeg: the bands do not fit together".into()))
+}
+
+/// The rows `band` of the frame scaled to `size`, as a JPEG of their own.
+fn jpeg_band(
+    frame: &Frame,
+    size: (u32, u32),
+    band: std::ops::Range<u32>,
+    quality: u8,
+    restart_interval: u16,
+) -> Result<Vec<u8>> {
+    let (w, h) = size;
+    let rows = band.end - band.start;
+    let row = frame.width as usize * 4;
+    let pixels: std::borrow::Cow<'_, [u8]> = if size == (frame.width, frame.height) {
+        std::borrow::Cow::Borrowed(&frame.data[band.start as usize * row..band.end as usize * row])
     } else {
         let src = ImageRef::new(frame.width, frame.height, &frame.data, PixelType::U8x4)
             .map_err(|e| Error::Other(format!("resize source: {e}")))?;
@@ -203,6 +267,57 @@ mod tests {
         assert_eq!(img.to_desktop(Point::new(640, 360)), Point::new(-1280, 720));
         // Out-of-image coordinates clamp to the monitor instead of escaping it.
         assert_eq!(img.to_desktop(Point::new(99999, -5)), Point::new(-2, 0));
+    }
+
+    /// Width, height and RGB pixels of a JPEG.
+    fn decode(jpeg: &[u8]) -> (usize, usize, Vec<u8>) {
+        let mut d = zune_jpeg::JpegDecoder::new(std::io::Cursor::new(jpeg));
+        let px = d.decode().unwrap();
+        let (w, h) = d.dimensions().unwrap();
+        (w, h, px)
+    }
+
+    #[test]
+    fn a_picture_made_in_bands_is_the_same_picture() {
+        // Heights that do and do not end on a block row, and one that is not scaled.
+        for (w, h, edge, quality) in [
+            (1920, 1080, 1280, 70),
+            (2560, 1440, 1456, 95),
+            (1000, 777, 1280, 70),
+        ] {
+            let f = frame(w, h, (0, 0));
+            let size = fit(w, h, edge);
+            let whole = decode(&jpeg_in_bands(&f, size, quality, 1).unwrap());
+            assert_eq!((whole.0 as u32, whole.1 as u32), size);
+            for bands in [2, 5, 8] {
+                let joined = decode(&jpeg_in_bands(&f, size, quality, bands).unwrap());
+                assert_eq!((joined.0, joined.1), (whole.0, whole.1));
+                let worst = whole
+                    .2
+                    .iter()
+                    .zip(&joined.2)
+                    .map(|(a, b)| a.abs_diff(*b))
+                    .max();
+                assert!(
+                    worst.unwrap() <= 12,
+                    "{w}x{h} in {bands} bands: off by {worst:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn thousandths_map_across_the_whole_picture() {
+        let f = frame(2560, 1440, (-2560, 0));
+        let mut img = encode_for_model(&f, 1280, 70).unwrap();
+        img.thousandths = true;
+        assert_eq!(img.to_desktop(Point::new(0, 0)), Point::new(-2560, 0));
+        assert_eq!(img.to_desktop(Point::new(500, 500)), Point::new(-1280, 720));
+        assert_eq!(
+            img.to_desktop(Point::new(250, 750)),
+            Point::new(-1920, 1080)
+        );
+        assert_eq!(img.to_desktop(Point::new(1000, 1000)), Point::new(-2, 1438));
     }
 
     #[test]
