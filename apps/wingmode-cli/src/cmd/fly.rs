@@ -1,16 +1,24 @@
 use std::io::{BufRead, Write};
 use std::process::ExitCode;
+use std::sync::Arc;
+use std::time::Duration;
 
 use wingmode_agent::{
     FlightEvent, FlightOptions, Logbook, Operator, Outcome, PhysicalApproval, ReviewRequest, fly,
 };
-use wingmode_core::{RiskClass, escape_untrusted_text};
-use wingmode_models::AnyProvider;
+use wingmode_config::Settings;
+use wingmode_core::{Provider, RiskClass, Tools, escape_untrusted_text};
+use wingmode_flightlog::logged_line;
+use wingmode_mcp::client::{State, Toolbox};
+use wingmode_models::Setup;
 
 use crate::platform;
 use crate::term::{danger, ice, muted, volt};
 
-/// The terminal stands in for the command bar, review card and flight log until M4.
+/// How long a flight waits for the MCP servers before it goes without the slow ones.
+const TOOLS_PATIENCE: Duration = Duration::from_secs(20);
+
+/// The terminal in place of the Island: it asks at a hold and prints the flight.
 struct Terminal {
     live: bool,
     watch: platform::Watch,
@@ -29,7 +37,8 @@ impl Operator for Terminal {
         println!(
             "  {}",
             muted(&format!(
-                "next: {}",
+                "yes: {} (`{}`)",
+                escape_untrusted_text(&req.deed),
                 escape_untrusted_text(&req.action.to_string())
             ))
         );
@@ -69,6 +78,7 @@ impl Operator for Terminal {
             FlightEvent::Tier(_) => {}
             FlightEvent::Planned {
                 actions,
+                deeds,
                 usage,
                 encode,
                 model,
@@ -91,8 +101,11 @@ impl Operator for Terminal {
                     ))
                 );
                 if !self.live {
-                    for a in actions {
-                        println!("    {a}");
+                    for (a, deed) in actions.iter().zip(deeds) {
+                        println!(
+                            "    {deed}  {}",
+                            muted(&escape_untrusted_text(&a.to_string()))
+                        );
                     }
                 }
             }
@@ -103,30 +116,44 @@ impl Operator for Terminal {
                     escape_untrusted_text(text)
                 )
             }
-            FlightEvent::Act(a) => {
-                println!("        {}", muted(&escape_untrusted_text(&a.to_string())))
-            }
+            FlightEvent::Act {
+                action,
+                deed,
+                secret,
+            } => println!(
+                "        {deed}  {}",
+                muted(&escape_untrusted_text(&logged_line(action, secret)))
+            ),
             FlightEvent::Skipped { action, why } => {
                 println!(
                     "        {} {}",
                     danger("skipped"),
                     muted(&format!(
                         "{}: {}",
-                        escape_untrusted_text(&action.to_string()),
+                        // It may have been on its way to a password field.
+                        escape_untrusted_text(&logged_line(action, true)),
                         escape_untrusted_text(why)
                     ))
                 )
             }
             FlightEvent::Say(text) => {
-                println!("  {}", ice(&format!("“{}”", escape_untrusted_text(text))))
+                println!("{}", ice(&crate::term::text(text, "  ")))
+            }
+            FlightEvent::Retry { attempt, why } => {
+                println!(
+                    "  {}",
+                    muted(&format!("{why} Trying again ({attempt} of 3)…"))
+                )
             }
             FlightEvent::Gate {
                 action,
+                deed: _,
                 class,
                 verdict,
                 why,
+                secret,
             } => tracing::debug!(
-                %action,
+                action = logged_line(action, secret),
                 class = class.as_str(),
                 verdict = verdict.as_str(),
                 why,
@@ -136,37 +163,97 @@ impl Operator for Terminal {
     }
 }
 
-pub fn run(
+/// What the command line asks for, on top of the saved settings.
+#[derive(clap::Args)]
+pub struct FlyArgs {
+    /// What to do, in plain words, e.g. "Open Notepad and type hello"
     task: String,
+    /// Actually move the mouse and press keys. Without it, Wingmode only shows the plan.
+    #[arg(long)]
     live: bool,
-    max_steps: u32,
+    /// Stop after this many look-plan-act steps (default: from the settings)
+    #[arg(long)]
+    max_steps: Option<u32>,
+    /// Stay in this one app: nothing else is seen or touched
+    #[arg(long, value_name = "APP")]
+    only: Option<String>,
+    /// Never see or touch this app, window title or site (may be repeated)
+    #[arg(long, value_name = "NAME")]
+    deny: Vec<String>,
+    /// Ask before every click and key press, not only the risky ones
+    #[arg(long)]
+    ask_always: bool,
+    /// Stop when the model has cost this many US dollars (0: no limit)
+    #[arg(long, value_name = "USD")]
+    budget: Option<f64>,
+    /// Monitor index from `wingmode doctor` (default: the one with the window in front)
+    #[arg(long)]
     monitor: Option<u32>,
+    /// Jump the pointer instead of gliding (benchmarks).
+    #[arg(long)]
     instant: bool,
-) -> anyhow::Result<ExitCode> {
-    let provider = AnyProvider::from_env_with(super::key::stored)?;
+}
+
+/// Starts the person's MCP servers and waits for them. One that does not start is left out.
+fn tools(settings: &Settings) -> anyhow::Result<Arc<dyn Tools>> {
+    let toolbox = Toolbox::new(|| {})?;
+    toolbox.set(&settings.mcp_servers, settings.local_only);
+    toolbox.settle(TOOLS_PATIENCE);
+    for s in toolbox.status() {
+        let why = match s.state {
+            State::Starting => "is still starting",
+            State::Failed(ref why) => why,
+            State::Off | State::Ready => continue,
+        };
+        println!("  {} {}", danger(&s.name), muted(why));
+    }
+    Ok(Arc::new(toolbox))
+}
+
+pub fn run(args: FlyArgs) -> anyhow::Result<ExitCode> {
+    let mut settings = Settings::load();
+    settings.live = args.live;
+    settings.ask_always |= args.ask_always;
+    settings.deny.extend(args.deny);
+    if let Some(n) = args.max_steps {
+        settings.max_steps = n.max(1);
+    }
+    if let Some(b) = args.budget {
+        anyhow::ensure!(b.is_finite() && b >= 0.0, "--budget must be 0 or more");
+        settings.budget_usd = b;
+    }
+
+    let setup = Setup::new(&settings)?;
+    let provider = setup.connect()?;
     // One worker thread, so warming the connection runs beside the first capture.
     let rt = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(1)
         .enable_all()
         .build()?;
-    if let AnyProvider::Claude(claude) = &provider {
-        rt.block_on(claude.check_credentials())?;
-        rt.spawn(claude.warm());
-    }
-    let mut screen = platform::screen(monitor)?;
+    rt.block_on(provider.check_credentials())?;
+    rt.spawn(provider.warm());
+    // Kept to the end of the flight: the app or an MCP client may want them meanwhile.
+    let _controls = args.live.then(platform::Controls::take).transpose()?;
+    let mut screen = platform::screen(args.monitor)?;
     let mut input = platform::injector();
     let mut tree = platform::tree();
+    let live = args.live;
     let mut op = Terminal {
         live,
         watch: platform::Watch::start(live),
-        log: Logbook::begin(&task, provider.model(), live),
+        log: Logbook::begin(&args.task, provider.model(), live),
     };
-    let opts = FlightOptions {
-        live,
-        max_steps,
-        glide_ms: if instant { 0 } else { 80 },
-        ..FlightOptions::new(task)
-    };
+    let mut opts = FlightOptions::from_settings(args.task, &settings, setup.price());
+    opts.policy.only = args.only;
+    if args.instant {
+        opts.glide_ms = 0;
+    }
+    if settings.traces {
+        opts.trace = wingmode_agent::trace::new_folder(op.log.flight_id());
+    }
+    if !settings.mcp_servers.is_empty() {
+        opts.tools = Some(tools(&settings)?);
+    }
 
     if live {
         println!(
@@ -180,7 +267,7 @@ pub fn run(
             ice("DRY RUN"),
             muted(&format!(
                 "{} {} · add --live to act",
-                provider.kind().name(),
+                setup.name,
                 provider.model()
             ))
         );
@@ -201,8 +288,12 @@ pub fn run(
         println!("{}", ice("● YOU HAVE CONTROL"));
     }
     let report = result?;
+    let cost = setup
+        .price()
+        .map(|p| format!(" · ${:.4}", p.cost(report.usage)))
+        .unwrap_or_default();
     let summary = format!(
-        "{} steps · {} actions · {}→{} tokens",
+        "{} steps · {} actions · {}→{} tokens{cost}",
         report.steps, report.actions, report.usage.input_tokens, report.usage.output_tokens
     );
     let (word, code) = match report.outcome {
@@ -212,9 +303,10 @@ pub fn run(
         Outcome::Stopped => (ice("stopped by you"), ExitCode::SUCCESS),
         Outcome::Declined => (ice("cancelled at your OK"), ExitCode::SUCCESS),
         Outcome::Stuck => (
-            "stuck: the same actions kept failing".into(),
+            danger("stuck: the same actions kept failing"),
             ExitCode::FAILURE,
         ),
+        Outcome::OverBudget => (danger("spending limit reached"), ExitCode::FAILURE),
     };
     println!("{word}  {}", muted(&summary));
     if let Some(id) = flight_id {
