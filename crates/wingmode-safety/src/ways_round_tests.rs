@@ -462,3 +462,37 @@ fn a_search_with_a_colon_in_it_is_a_search() {
     page.element = el("link", "JavaScript: the good parts");
     assert_eq!(fresh(&click(MouseButton::Left), &page), RiskClass::Safe);
 }
+
+#[test]
+fn letters_and_enter_open_what_they_pick() {
+    let mut folder = Context::new("explorer.exe", "Downloads - File Explorer");
+    folder.focused = el("listitem", "notes.txt");
+    assert_eq!(fresh(&types("setup\n"), &folder), RiskClass::Run);
+    assert_eq!(fresh(&key(&[], Key::Enter), &folder), RiskClass::Safe);
+    // The focus reads as the list itself, or as nothing.
+    for focus in [el("list", "Items View"), None] {
+        let mut g = Gate::new();
+        folder.focused = focus.clone();
+        folder.element = el("listitem", "setup.exe");
+        asks(&mut g, &click(MouseButton::Left), &folder);
+        folder.element = None;
+        let enter = key(&[], Key::Enter);
+        assert_eq!(asks(&mut g, &enter, &folder), RiskClass::Run, "{focus:?}");
+    }
+}
+
+#[test]
+fn a_letter_after_a_right_click_picks_from_the_menu() {
+    let mut folder = Context::new("explorer.exe", "Downloads - File Explorer");
+    folder.element = el("listitem", "setup.exe");
+    folder.focused = el("listitem", "setup.exe");
+    let mut g = Gate::new();
+    asks(&mut g, &click(MouseButton::Right), &folder);
+    folder.element = None;
+    let letter = key(&[], Key::Char('o'));
+    assert_eq!(asks(&mut g, &letter, &folder), RiskClass::Run);
+    assert_eq!(asks(&mut g, &letter, &folder), RiskClass::Safe);
+    asks(&mut g, &click(MouseButton::Right), &folder);
+    asks(&mut g, &key(&[], Key::Esc), &folder);
+    assert_eq!(asks(&mut g, &letter, &folder), RiskClass::Safe);
+}

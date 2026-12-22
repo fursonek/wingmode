@@ -308,6 +308,7 @@ impl Gate {
         let mut ctx = ctx.clone();
         ctx.typed_here = self.line(a, &ctx);
         ctx.picked = self.selection.picked(&ctx);
+        ctx.menu_open = self.selection.menu_open(&ctx);
         ctx.again |= self.selection.again(a, &ctx);
         let Assessment {
             class,

@@ -3,7 +3,7 @@
 use wingmode_core::{Chord, Key, Modifier, RiskClass};
 
 use crate::code;
-use crate::commands::{self, Written};
+use crate::commands::{self, Then, Written};
 use crate::context::{Context, Element, Kind};
 use crate::lists::*;
 use crate::press::{agreeing_to, intended, opens, press, quoted};
@@ -34,7 +34,10 @@ pub(crate) fn enter_here(ctx: &Context, at: Option<&Element>, w: Written<'_>) ->
         };
     }
     let Some(e) = on else {
-        return enter_blind(ctx);
+        return match &ctx.picked {
+            Some(p) => opens(p),
+            None => enter_blind(ctx),
+        };
     };
     if (e.is_field() || e.kind() == Kind::Label)
         && norm(&e.name).starts_with("console prompt")
@@ -56,6 +59,15 @@ pub(crate) fn enter_here(ctx: &Context, at: Option<&Element>, w: Written<'_>) ->
             if ctx.picked == Some(Picked::Several) {
                 return opens(&Picked::Several);
             }
+            // The letters go to a file of that name, and Enter opens it.
+            if matches!(w.then, Then::Behind(more) if !more.trim().is_empty()) {
+                return Assessment::of(
+                    RiskClass::Run,
+                    "this picks a file by its name and opens it, and it may be a program",
+                );
+            }
+        } else if let (Kind::Label, Some(p)) = (e.kind(), &ctx.picked) {
+            return opens(p);
         }
     }
     if !e.is_field() && e.kind() != Kind::Label {
@@ -213,11 +225,13 @@ fn space(ctx: &Context) -> Assessment {
 /// shortcut of the page, unless the button asks for an answer.
 fn letter(k: char, ctx: &Context) -> Assessment {
     let on_page = |e: &Element| ctx.app_in(BROWSERS) && e.in_page;
-    match &ctx.focused {
-        Some(e) if ctx.app_in(FILE_MANAGERS) && e.role == "menuitem" => Assessment::of(
+    if in_file_menu(ctx) {
+        return Assessment::of(
             RiskClass::Run,
             "a letter picks from this menu, and Wingmode cannot tell what",
-        ),
+        );
+    }
+    match &ctx.focused {
         Some(e)
             if e.kind() == Kind::Acts
                 && answers(k)
@@ -231,6 +245,12 @@ fn letter(k: char, ctx: &Context) -> Assessment {
         }
         _ => Assessment::safe(),
     }
+}
+
+/// The menu of a file is open: "D" there may be Delete, and "O" Open.
+fn in_file_menu(ctx: &Context) -> bool {
+    let on_it = |e: &Element| matches!(e.role.as_str(), "menuitem" | "menu");
+    ctx.app_in(FILE_MANAGERS) && (ctx.menu_open || ctx.focused.as_ref().is_some_and(on_it))
 }
 
 /// The letters that say yes in the languages Windows comes in.
@@ -252,7 +272,7 @@ pub(crate) fn typed_at_button(text: &str, ctx: &Context) -> Assessment {
     let mut letters = text.chars().filter(|c| c.is_alphanumeric());
     let first = letters.clone().next();
     match letters.find(|c| answers(*c)).or(first) {
-        Some(k) if presses => r.max(letter(k, ctx)),
+        Some(k) if presses || in_file_menu(ctx) => r.max(letter(k, ctx)),
         _ => r,
     }
 }

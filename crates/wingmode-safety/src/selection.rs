@@ -49,6 +49,8 @@ struct LastClick {
 pub(crate) struct Selection {
     /// The window's title, and what is selected in it.
     picked: Option<(String, Picked)>,
+    /// The title of the window where a menu was opened.
+    menu: Option<String>,
     clicked: Option<LastClick>,
 }
 
@@ -92,6 +94,11 @@ impl Selection {
         (*title == ctx.title).then(|| picked.clone())
     }
 
+    /// Whether the menu of a file is open in the window of `ctx`.
+    pub fn menu_open(&self, ctx: &Context) -> bool {
+        self.menu.as_ref().is_some_and(|title| *title == ctx.title)
+    }
+
     /// Whether `a` clicks where a click went a moment before.
     pub fn again(&self, a: &Action, ctx: &Context) -> bool {
         let Action::Click {
@@ -132,6 +139,16 @@ impl Selection {
         }
         if !ctx.app_in(FILE_MANAGERS) {
             return;
+        }
+        let opens_menu = match a {
+            Action::Click { button, .. } => *button == MouseButton::Right,
+            Action::Key(c) => c.key == Key::F(10) && c.has(Modifier::Shift),
+            _ => false,
+        };
+        // An arrow moves within the menu; anything else ends it.
+        let stays = matches!(a, Action::Key(c) if moves(c)) || !a.is_input();
+        if opens_menu || !stays {
+            self.menu = opens_menu.then(|| ctx.title.clone());
         }
         let several = self.picked(ctx) == Some(Picked::Several);
         let now = match a {
