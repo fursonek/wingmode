@@ -80,10 +80,28 @@ impl Element {
         self.searches() && words.any(|w| SEARCH_STEMS.iter().any(|s| w.starts_with(s)))
     }
 
-    /// A password or a code goes in here: what is typed is neither shown nor written down.
+    /// A password or a code goes in here: what is typed is neither shown nor written down. A
+    /// letter or a file of code about passwords is not that.
     pub fn is_secret(&self) -> bool {
         self.is_password
-            || (self.is_field() && !self.searches() && mentions(&self.name, SECRET_WORDS).is_some())
+            || (matches!(self.role.as_str(), "edit" | "combobox" | "spinner")
+                && !self.searches()
+                && !self.is_file()
+                && mentions(&self.name, SECRET_WORDS).is_some())
+    }
+
+    /// Named like a file, as an editor names its text: `token.rs, Editor Group 1`.
+    fn is_file(&self) -> bool {
+        let name = self.name.split(',').next().unwrap_or_default().trim();
+        let Some((stem, ending)) = name.rsplit_once('.') else {
+            return false;
+        };
+        !name.contains(char::is_whitespace)
+            && stem.contains(char::is_alphabetic)
+            && (1..=5).contains(&ending.len())
+            && ending.starts_with(|c: char| c.is_ascii_alphabetic())
+            && ending.chars().all(|c| c.is_ascii_alphanumeric())
+            && !matches!(ending, "com" | "net" | "org")
     }
 }
 

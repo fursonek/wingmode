@@ -335,3 +335,17 @@ fn select_all_in_a_terminal_keeps_the_line() {
     };
     assert!(req.question.contains("format c:"), "{}", req.question);
 }
+
+#[test]
+fn writing_about_passwords_is_not_typing_one() {
+    for (role, name, secret) in [
+        ("edit", "Security code", true),
+        ("edit", "Password for example.com", true),
+        ("edit", "PIN", true),
+        ("document", "How we store a password - Google Docs", false),
+        ("edit", "token.rs, Editor Group 1", false),
+        ("edit", "password.ts", false),
+    ] {
+        assert_eq!(el(role, name).unwrap().is_secret(), secret, "{name}");
+    }
+}
