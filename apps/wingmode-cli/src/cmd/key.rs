@@ -5,7 +5,6 @@ use std::process::ExitCode;
 
 use clap::Subcommand;
 use wingmode_config::{Secret, mask, read_hidden_line};
-use wingmode_models::ProviderKind;
 
 use crate::term::{muted, volt};
 
@@ -13,30 +12,23 @@ use crate::term::{muted, volt};
 pub enum KeyCmd {
     /// Store a key. You are asked for it; typing is not shown. Piped input also works.
     Set {
-        /// claude or openai
+        /// claude, openai, gemini, openrouter or local
         provider: String,
     },
     /// Show which keys are stored (masked).
     Show,
     /// Remove a stored key.
     Delete {
-        /// claude or openai
+        /// claude, openai, gemini, openrouter or local
         provider: String,
     },
 }
 
 fn secret(word: &str) -> anyhow::Result<Secret> {
-    Secret::from_word(word)
-        .ok_or_else(|| anyhow::anyhow!("unknown provider `{word}`: use claude or openai"))
-}
-
-/// The stored key for a provider, for [`wingmode_models::AnyProvider::from_env_with`].
-pub fn stored(kind: ProviderKind) -> Option<String> {
-    let s = match kind {
-        ProviderKind::Claude => Secret::Claude,
-        ProviderKind::OpenAiCompat => Secret::OpenAi,
-    };
-    s.get().ok().flatten()
+    Secret::from_word(word).ok_or_else(|| {
+        let names: Vec<&str> = Secret::ALL.iter().map(|s| s.name()).collect();
+        anyhow::anyhow!("unknown provider `{word}`: use one of {}", names.join(", "))
+    })
 }
 
 pub fn run(what: KeyCmd) -> anyhow::Result<ExitCode> {
@@ -62,8 +54,8 @@ pub fn run(what: KeyCmd) -> anyhow::Result<ExitCode> {
         KeyCmd::Show => {
             for s in Secret::ALL {
                 match s.get()? {
-                    Some(k) => println!("  {:<8} {}", s.name(), mask(&k)),
-                    None => println!("  {:<8} {}", s.name(), muted("not stored")),
+                    Some(k) => println!("  {:<10} {}", s.name(), mask(&k)),
+                    None => println!("  {:<10} {}", s.name(), muted("not stored")),
                 }
             }
         }
