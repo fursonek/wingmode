@@ -1,6 +1,7 @@
 //! Windows input through `SendInput`. Every event carries [`crate::INJECTED_TAG`].
 
 pub mod hooks;
+pub mod launch;
 
 use std::time::Duration;
 
