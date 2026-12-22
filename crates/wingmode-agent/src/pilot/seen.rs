@@ -12,6 +12,9 @@ use wingmode_vision::EncodedImage;
 /// it.
 pub(super) const RERUN_TREE_BUDGET: Duration = Duration::from_millis(1200);
 
+/// Longest wait for the keyboard to have moved on after a Tab.
+const TAB_TAKES: Duration = Duration::from_millis(200);
+
 /// How long the words of a dialog in a view are taken for what it says now.
 const FRESH: Duration = Duration::from_millis(1500);
 
@@ -27,6 +30,8 @@ pub(super) struct Seen {
     /// An input action ran since `snap` was taken, so element bounds may have moved.
     pub stale: bool,
     pub at: Instant,
+    /// What had the keyboard before a Tab that just ran.
+    pub tabbed_from: Option<UiElement>,
 }
 
 /// Everything `a` points at, in order.
@@ -67,6 +72,7 @@ impl Seen {
             snap,
             stale: false,
             at: Instant::now(),
+            tabbed_from: None,
         }
     }
 
@@ -145,9 +151,24 @@ impl Seen {
         }
     }
 
-    /// What has the keyboard, asked live; from the snapshot when the app does not answer.
+    /// What has the keyboard, asked live; from the snapshot when the app does not answer. An
+    /// app takes a moment to tell where a Tab went, and until it does, nobody knows.
     pub fn focused<T: UiTree>(&self, tree: &mut T) -> Option<UiElement> {
-        match tree.focused() {
+        let mut live = tree.focused();
+        if let Some(from) = &self.tabbed_from {
+            let here = |e: &UiElement| {
+                e.role == from.role && e.name == from.name && e.bounds == from.bounds
+            };
+            let t = Instant::now();
+            while matches!(&live, Ok(Some(e)) if here(e)) {
+                if t.elapsed() > TAB_TAKES {
+                    return None;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+                live = tree.focused();
+            }
+        }
+        match live {
             Ok(Some(e)) => Some(e),
             _ if !self.stale => self.snap.focused().cloned(),
             _ => None,

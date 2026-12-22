@@ -119,7 +119,7 @@ fn enter_blind(ctx: &Context) -> Assessment {
     if ctx.app_in(MESSENGERS) || ctx.host_in(CHAT_HOSTS) {
         return Assessment::of(RiskClass::Send, "Enter sends the message");
     }
-    if ctx.app_in(BROWSERS) && !ctx.host_in(EDITOR_HOSTS) && !ctx.host_in(MAIL_HOSTS) {
+    if ctx.app_in(BROWSERS) && !ctx.host_in(EDITOR_HOSTS) {
         return Assessment::of(
             RiskClass::Send,
             "Enter may submit something: Wingmode cannot tell which field has the keyboard",
@@ -261,17 +261,7 @@ pub(crate) fn typed_at_button(text: &str, ctx: &Context) -> Assessment {
 /// comes next: often "Send". In a document or a table a Tab is part of the text.
 fn tabs_onto_a_button(text: &str, ctx: &Context) -> bool {
     let behind = |s: &str| s.starts_with([' ', '\n', '\r']);
-    let browser = ctx.app_in(BROWSERS);
-    let writes = match browser {
-        true => ctx.host_in(EDITOR_HOSTS),
-        false => {
-            ctx.app_in(EDITORS)
-                || ctx.app_in(SPREADSHEETS)
-                || ctx.is_terminal()
-                || ctx.focused.as_ref().is_some_and(|e| e.role == "document")
-        }
-    };
-    !writes && text.split('\t').skip(1).any(behind)
+    !ctx.writes_tabs(ctx.focused.as_ref()) && text.split('\t').skip(1).any(behind)
 }
 
 /// The keyboard is in a text field, such as a file's name while renaming it.

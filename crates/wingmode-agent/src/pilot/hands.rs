@@ -139,6 +139,7 @@ impl Hands {
             snap: view.snap,
             stale: false,
             at: Instant::now(),
+            tabbed_from: None,
         });
         Ok(Sight { text, picture })
     }

@@ -161,6 +161,18 @@ impl Context {
         self.console || self.app_in(TERMINALS)
     }
 
+    /// Whether a Tab typed into `on` is a part of the text, a jump to the next cell or a word
+    /// to complete, rather than a step to the next control.
+    pub fn writes_tabs(&self, on: Option<&Element>) -> bool {
+        if self.app_in(BROWSERS) {
+            return self.host_in(EDITOR_HOSTS);
+        }
+        self.app_in(EDITORS)
+            || self.app_in(SPREADSHEETS)
+            || self.is_terminal()
+            || on.is_some_and(|e| e.role == "document")
+    }
+
     /// The page's host, without `www.`.
     fn host(&self) -> Option<&str> {
         let url = self.page.as_deref()?;

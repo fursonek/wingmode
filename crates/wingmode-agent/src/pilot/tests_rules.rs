@@ -548,3 +548,27 @@ async fn where_one_click_opens_a_file_one_click_asks() {
         assert_eq!(who.asked.len(), asks, "{:?}", who.asked);
     }
 }
+
+fn letter_with(next: &str, later: u32) -> Desk {
+    Desk::new("chrome.exe", "Compose - Google Chrome").with(|w| {
+        let body = el("edit", "Message Body");
+        w.snap.elements = vec![page("https://mail.google.com/mail/u/0/"), body.clone()];
+        w.snap.elements[1].bounds.y = 200;
+        w.under = Some(body.clone());
+        w.focused = Some(body);
+        w.tab_goes_to = Some((el("button", next), later));
+    })
+}
+
+#[tokio::test]
+async fn a_key_after_a_tab_is_judged_where_the_tab_went() {
+    // The app says so a little late, or not at all.
+    for later in [0, 3, 10_000] {
+        let desk = letter_with("Send", later);
+        let mut who = Person::new(false);
+        let model = Model::says(&["key tab\nkey enter"]);
+        flight(&desk, &model, &mut who, &opts()).await;
+        assert!(who.asked[0].starts_with("send "), "{:?}", who.asked);
+        assert_eq!(desk.log(), ["key tab"]);
+    }
+}

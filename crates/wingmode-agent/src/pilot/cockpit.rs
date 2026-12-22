@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use wingmode_core::{
-    Action, Error, Injector, Motion, Result, RiskClass, TaskOp, UiTree, Usage, app_name,
+    Action, Error, Injector, Key, Motion, Result, RiskClass, TaskOp, UiTree, Usage, app_name,
 };
 use wingmode_safety::{Decision, Gate, Permit, Policy};
 
@@ -264,6 +264,7 @@ impl<'a, T: UiTree, I: Injector, O: Operator> Cockpit<'a, T, I, O> {
     /// Records an action that ran.
     pub(super) fn ran(&mut self, a: &Action, permit: &Permit, note: String, seen: &mut Seen) {
         seen.stale = true;
+        seen.tabbed_from = None;
         self.acted();
         // An approved action is already in the history, as approved.
         if !permit.approved() {
@@ -469,6 +470,9 @@ impl<'a, T: UiTree, I: Injector, O: Operator> Cockpit<'a, T, I, O> {
         if let Some(flow) = self.act_natively(a, &permit, &landing, seen) {
             return Ok(flow);
         }
+        let steps_on = matches!(a, Action::Key(c) if c.key == Key::Tab);
+        let left = steps_on.then(|| seen.focused(self.tree)).flatten();
+        let left = left.filter(|e| !ctx.writes_tabs(Some(&seen.judged(e, &ctx.app))));
         // The control is in the window in front, and the mouse presses what is on top.
         if target_of(a).is_some()
             && let Some(app) = self.covered(&landing, front.as_ref())
@@ -501,6 +505,7 @@ impl<'a, T: UiTree, I: Injector, O: Operator> Cockpit<'a, T, I, O> {
                     (None, None) => a.to_string(),
                 };
                 self.ran(a, &permit, line, seen);
+                seen.tabbed_from = left;
                 let Some(shows) = self.typed_wrong(a, landing.element.as_ref()) else {
                     return Ok(Flow::Next);
                 };

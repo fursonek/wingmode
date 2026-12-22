@@ -31,6 +31,8 @@ pub(super) struct World {
     pub one_click: bool,
     /// The wheel breaks.
     pub jammed: bool,
+    /// Where a Tab goes, and how many questions later the app says so.
+    pub tab_goes_to: Option<(UiElement, u32)>,
     /// `focus` finds no window.
     pub stays: bool,
     /// Apps `open` can start, and the window each one brings up.
@@ -73,7 +75,19 @@ impl UiTree for Desk {
         Ok(self.0.borrow().under.clone())
     }
     fn focused(&mut self) -> Result<Option<UiElement>> {
-        Ok(self.0.borrow().focused.clone())
+        let mut w = self.0.borrow_mut();
+        if w.log.last().is_some_and(|l| l == "key tab")
+            && let Some((next, later)) = &mut w.tab_goes_to
+        {
+            if *later == 0 {
+                let next = next.clone();
+                w.focused = Some(next);
+                w.tab_goes_to = None;
+            } else {
+                *later -= 1;
+            }
+        }
+        Ok(w.focused.clone())
     }
 }
 

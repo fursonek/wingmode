@@ -210,6 +210,7 @@ where
                 snap: view.snap,
                 stale: false,
                 at: Instant::now(),
+                tabbed_from: None,
             };
             let hist_from = c.history.len();
 
