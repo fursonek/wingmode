@@ -247,9 +247,15 @@ impl UiTree for UiaTree {
                     }
                     if let Ok(inv) =
                         live.GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId)
-                        && inv.Invoke().is_ok()
                     {
-                        return Ok(true);
+                        // Invoke can block until a modal it opened closes, then time out.
+                        // The press may well have happened: never follow it with a click.
+                        return match inv.Invoke() {
+                            Ok(()) => Ok(true),
+                            Err(e) => Err(Error::Other(format!(
+                                "pressed, but it did not answer ({e}); look before pressing again"
+                            ))),
+                        };
                     }
                 }
                 "combobox" => {
@@ -272,9 +278,15 @@ impl UiTree for UiaTree {
                 "button" | "menuitem" | "link" | "splitbutton" => {
                     if let Ok(inv) =
                         live.GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId)
-                        && inv.Invoke().is_ok()
                     {
-                        return Ok(true);
+                        // Invoke can block until a modal it opened closes, then time out.
+                        // The press may well have happened: never follow it with a click.
+                        return match inv.Invoke() {
+                            Ok(()) => Ok(true),
+                            Err(e) => Err(Error::Other(format!(
+                                "pressed, but it did not answer ({e}); look before pressing again"
+                            ))),
+                        };
                     }
                     if let Ok(tog) =
                         live.GetCurrentPatternAs::<IUIAutomationTogglePattern>(UIA_TogglePatternId)
