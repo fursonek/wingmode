@@ -117,6 +117,15 @@ impl<T: UiTree, I: Injector, O: Operator> Cockpit<'_, T, I, O> {
                     landing.element = Some(now.clone());
                     Ok(())
                 }
+                // The button around a label is asked live, and the tree may leave it out.
+                None if landing
+                    .points
+                    .last()
+                    .and_then(|p| seen.under(self.tree, *p))
+                    .is_some_and(|now| same(&then, &now)) =>
+                {
+                    Ok(())
+                }
                 _ => Err(format!(
                     "e{id} {} \"{}\" changed while waiting for approval",
                     then.role, then.name

@@ -420,6 +420,25 @@ async fn what_comes_up_under_the_pointer_is_not_pressed() {
 }
 
 #[tokio::test]
+async fn the_words_of_a_button_ask_as_the_button_does() {
+    let click = |yes: bool| async move {
+        let desk = Desk::new("chrome.exe", "Shop - Google Chrome").with(|w| {
+            let mut words = el("text", "Continue");
+            words.bounds = Rect::new(110, 105, 40, 20);
+            w.snap.elements = vec![words];
+            w.under = Some(el("button", "Pay now"));
+        });
+        let model = Model::says(&["click e1", "done"]);
+        let mut who = Person::new(yes);
+        flight(&desk, &model, &mut who, &opts()).await;
+        assert_eq!(who.asked.len(), 1, "{:?}", who.refused);
+        desk.log().contains(&"click".to_string())
+    };
+    assert!(!click(false).await);
+    assert!(click(true).await);
+}
+
+#[tokio::test]
 async fn a_yes_is_for_the_window_and_the_page_it_was_asked_about() {
     let compose = |change: fn(&mut World)| async move {
         let desk = Desk::new("chrome.exe", "Inbox (3) - Google Chrome").with(|w| {

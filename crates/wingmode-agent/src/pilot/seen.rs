@@ -133,8 +133,16 @@ impl Seen {
                 }
                 Target::Element(id) => {
                     let e = self.element(tree, id, budget)?;
-                    l.points.push(e.center());
-                    l.element = Some(e);
+                    let p = e.center();
+                    l.points.push(p);
+                    // A press on the words of a button is a press on the button.
+                    let around = |c: &UiElement| {
+                        presses(c) && c.bounds.contains(p) && c.bounds.area() >= e.bounds.area()
+                    };
+                    let whole = (!e.actionable() && !matches!(a, Action::Scroll { .. }))
+                        .then(|| self.under(tree, p).filter(around))
+                        .flatten();
+                    l.element = Some(whole.unwrap_or(e));
                 }
             }
         }
