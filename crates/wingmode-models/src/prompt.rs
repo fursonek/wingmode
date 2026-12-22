@@ -255,6 +255,12 @@ mod tests {
         let m = user_message("Open Notepad", 2, 15, view, &["key win+r".into()]);
         assert!(m.contains("Step 2 of at most 15"));
         assert!(m.contains("1280x720"));
+        assert!(!m.contains("0 to 1000"));
+        let scaled = View {
+            thousandths: true,
+            ..view
+        };
+        assert!(user_message("t", 2, 15, scaled, &[]).contains("0 to 1000"));
         assert!(m.contains("key win+r"));
         assert!(m.contains("Open windows, front first:\n- brave.exe \"Gigs - Brave\" (in front)"));
         let tree_only = View {
