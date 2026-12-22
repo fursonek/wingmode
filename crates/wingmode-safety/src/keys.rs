@@ -5,8 +5,9 @@ use wingmode_core::{Chord, Key, Modifier, RiskClass};
 use crate::commands::{self, Written};
 use crate::context::{Context, Element, Kind};
 use crate::lists::*;
-use crate::press::{agreeing_to, intended, press, quoted};
+use crate::press::{agreeing_to, intended, opens, press, quoted};
 use crate::risk::Assessment;
+use crate::selection::Picked;
 use crate::words::norm;
 
 // ---------- Enter ----------
@@ -47,8 +48,13 @@ pub(crate) fn enter_here(ctx: &Context, at: Option<&Element>, w: Written<'_>) ->
                 return r;
             }
         }
-        if e.kind() == Kind::Picks && commands::is_program(e, ctx) {
-            return Assessment::of(RiskClass::Run, format!("opening \"{}\" runs it", quoted(e)));
+        if e.kind() == Kind::Picks {
+            if commands::is_program(e, ctx) {
+                return opens(&Picked::Program(quoted(e)));
+            }
+            if ctx.picked == Some(Picked::Several) {
+                return opens(&Picked::Several);
+            }
         }
     }
     if !e.is_field() && e.kind() != Kind::Label {

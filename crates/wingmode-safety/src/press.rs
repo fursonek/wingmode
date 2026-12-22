@@ -7,6 +7,7 @@ use crate::commands::{self, Written};
 use crate::context::{Context, Element, Kind};
 use crate::lists::*;
 use crate::risk::Assessment;
+use crate::selection::Picked;
 use crate::words::{is_exactly, mentions, names};
 
 pub(crate) fn quoted(e: &Element) -> String {
@@ -115,14 +116,25 @@ pub(crate) fn press(e: &Element, ctx: &Context) -> Assessment {
     Assessment::safe()
 }
 
-/// "Open" in the menu of a program that was picked just before.
+/// "Open" in the menu of a program, or above the list where it is selected.
 fn opens_from_menu(e: &Element, ctx: &Context) -> Option<Assessment> {
-    let program = ctx.picked.as_deref()?;
     names(&e.name, OPEN_WORDS)?;
-    Some(Assessment::of(
-        RiskClass::Run,
-        format!("opening \"{program}\" runs it"),
-    ))
+    let row = ctx.focused.as_ref().filter(|r| r.kind() == Kind::Picks);
+    match &ctx.picked {
+        Some(p) => Some(opens(p)),
+        None => row
+            .filter(|r| commands::is_program(r, ctx))
+            .map(|r| opens(&Picked::Program(quoted(r)))),
+    }
+}
+
+/// Opening what is selected in a file manager.
+pub(crate) fn opens(p: &Picked) -> Assessment {
+    let why = match p {
+        Picked::Program(name) => format!("opening \"{name}\" runs it"),
+        Picked::Several => "opening several files runs every program among them".into(),
+    };
+    Assessment::of(RiskClass::Run, why)
 }
 
 /// A click where the tree shows nothing.

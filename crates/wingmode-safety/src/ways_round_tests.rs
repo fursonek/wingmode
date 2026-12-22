@@ -1,6 +1,6 @@
 //! Ways round the rules that reviews found, each closed.
 
-use wingmode_core::{Action, Chord, Key, Modifier, Point, RiskClass, Target};
+use wingmode_core::{Action, Chord, Key, Modifier, MouseButton, Point, RiskClass, Target};
 
 use crate::{Context, Decision, Element, Gate};
 
@@ -197,4 +197,77 @@ fn a_script_in_the_address_bar_is_a_command() {
     ));
     let leave = types("wikipedia.org\n");
     assert_eq!(fresh(&leave, &page), RiskClass::Safe);
+}
+
+fn click(button: MouseButton) -> Action {
+    Action::Click {
+        target: Target::Element(8),
+        button,
+        count: 1,
+    }
+}
+
+#[test]
+fn two_single_clicks_open_a_program() {
+    let left = click(MouseButton::Left);
+    let mut folder = Context::new("explorer.exe", "Downloads - File Explorer");
+    for (file, runs) in [("setup.exe", RiskClass::Run), ("a.txt", RiskClass::Safe)] {
+        let mut g = Gate::new();
+        folder.element = el("listitem", file);
+        assert_eq!(asks(&mut g, &left, &folder), RiskClass::Safe, "{file}");
+        assert_eq!(asks(&mut g, &left, &folder), runs, "{file}");
+    }
+    // One click on each of two files only selects.
+    let mut g = Gate::new();
+    for file in ["setup.exe", "other.exe"] {
+        folder.element = el("listitem", file);
+        assert_eq!(asks(&mut g, &left, &folder), RiskClass::Safe, "{file}");
+    }
+}
+
+#[test]
+fn open_asks_however_the_program_was_selected() {
+    let left = click(MouseButton::Left);
+    let menu = key(&[Modifier::Shift], Key::F(10));
+    let row = |file| {
+        let mut c = Context::new("explorer.exe", "Downloads - File Explorer");
+        c.focused = el("listitem", file);
+        c
+    };
+    let on = |name| {
+        let mut c = row("");
+        c.focused = el("menuitem", name);
+        c.element = el("menuitem", name);
+        c
+    };
+    // By the arrows and Shift+F10, through "Show more options".
+    let mut g = Gate::new();
+    asks(&mut g, &key(&[], Key::Down), &row("notes.txt"));
+    asks(&mut g, &menu, &row("setup.exe"));
+    let more = on("Show more options");
+    assert_eq!(asks(&mut g, &left, &more), RiskClass::Safe);
+    assert_eq!(asks(&mut g, &left, &on("Open")), RiskClass::Run);
+    assert_eq!(
+        asks(&mut g, &key(&[], Key::Enter), &on("Open")),
+        RiskClass::Run
+    );
+    // A document stays without a question.
+    let mut g = Gate::new();
+    asks(&mut g, &menu, &row("notes.txt"));
+    assert_eq!(asks(&mut g, &left, &on("Open")), RiskClass::Safe);
+    // All of them at once, from the menu and with Enter.
+    let mut g = Gate::new();
+    let all = key(&[Modifier::Ctrl], Key::Char('a'));
+    asks(&mut g, &all, &row("notes.txt"));
+    let enter = key(&[], Key::Enter);
+    assert_eq!(asks(&mut g, &enter, &row("notes.txt")), RiskClass::Run);
+    asks(&mut g, &menu, &row("notes.txt"));
+    assert_eq!(asks(&mut g, &left, &on("Open")), RiskClass::Run);
+    // A plain arrow leaves one file selected.
+    asks(&mut g, &key(&[], Key::Down), &row("notes.txt"));
+    assert_eq!(asks(&mut g, &enter, &row("a.txt")), RiskClass::Safe);
+    // The button above the list.
+    let mut above = row("setup.exe");
+    above.element = el("button", "Open");
+    assert_eq!(fresh(&left, &above), RiskClass::Run);
 }

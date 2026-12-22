@@ -167,7 +167,11 @@ impl Seen {
         // loaded, since the snapshot.
         let pressed = element.or(focused.as_ref());
         let plain = pressed.is_some_and(|e| is_plain_answer(&e.name));
-        let listed = boxes && pressed.is_some_and(|e| row_of(&self.snap, e).is_some());
+        // "Open" above a list is about the row that has the keyboard.
+        let about = pressed
+            .filter(|e| plain || row_of(&self.snap, e).is_some())
+            .or(focused.as_ref());
+        let listed = boxes && about.is_some_and(|e| row_of(&self.snap, e).is_some());
         let moved_on = ctx.title != self.snap.title;
         let again = moved_on && (browser || (boxes && pressed.is_some()));
         let fresh = (again || (self.stale && (plain || listed)))
@@ -175,7 +179,7 @@ impl Seen {
             .flatten();
         let snap = fresh.as_ref().unwrap_or(&self.snap);
 
-        if let Some(row) = pressed.filter(|_| listed).and_then(|e| row_of(snap, e)) {
+        if let Some(row) = about.filter(|_| listed).and_then(|e| row_of(snap, e)) {
             ctx.around = cells(snap, row);
         } else if plain && let Some(e) = pressed {
             ctx.around = snap.around(e.center());

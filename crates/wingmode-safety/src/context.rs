@@ -1,6 +1,7 @@
 //! What the rules can see around an action.
 
 use crate::lists::*;
+use crate::selection::Picked;
 use crate::words::{mentions, norm};
 
 /// An accessibility element, as far as the rules care.
@@ -111,8 +112,10 @@ pub struct Context {
     pub typed_here: Option<String>,
     /// What the box of a window that [takes commands](Self::takes_commands) shows now.
     pub shows: Option<String>,
-    /// The program that was picked last in this file manager, for the "Open" of its menu.
-    pub picked: Option<String>,
+    /// What is selected in this file manager, for the "Open" of its menu, as the gate saw it.
+    pub picked: Option<Picked>,
+    /// A click went to the same place a moment ago: with this one it is a double click.
+    pub again: bool,
 }
 
 impl Context {

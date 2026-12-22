@@ -6,11 +6,11 @@ use std::time::{Duration, Instant};
 use wingmode_core::{Action, Key, Modifier, MouseButton, RiskClass, Target};
 use wingmode_input::PhysicalPress;
 
-use crate::commands::{UNSEEN, is_program};
-use crate::context::{Context, Element, Kind};
-use crate::lists::FILE_MANAGERS;
+use crate::commands::UNSEEN;
+use crate::context::{Context, Kind};
 use crate::policy::Policy;
 use crate::risk::{Assessment, classify};
+use crate::selection::Selection;
 
 fn key_of(a: &Action) -> u64 {
     let mut h = DefaultHasher::new();
@@ -96,14 +96,13 @@ pub enum Decision {
 }
 
 /// Classifies each action and issues permits. One per flight, or per visit of another program:
-/// it remembers a `hold` line the planner declared, what was typed where, and which file was
-/// picked.
+/// it remembers a `hold` line the planner declared, what was typed where, and which files are
+/// selected.
 #[derive(Debug, Default)]
 pub struct Gate {
     declared: Option<(RiskClass, String)>,
     typed: Option<Typed>,
-    /// (window title, name) of the program picked last in a file manager.
-    picked: Option<(String, String)>,
+    selection: Selection,
     policy: Policy,
 }
 
@@ -198,7 +197,7 @@ impl Gate {
     pub fn forget(&mut self) {
         self.declared = None;
         self.typed = None;
-        self.picked = None;
+        self.selection = Selection::default();
     }
 
     /// The planner's `hold` line: the next input action holds with at least `class`.
@@ -253,7 +252,6 @@ impl Gate {
             }
             Action::Key(c) if matches!(c.key, Key::Enter | Key::Esc) => {
                 self.typed = None;
-                self.picked = None;
             }
             // ... as does Space on a button.
             Action::Key(c)
@@ -273,18 +271,7 @@ impl Gate {
                     at: Instant::now(),
                 });
             }
-            Action::Click { .. } => {
-                self.typed = None;
-                self.picked = ctx
-                    .element
-                    .as_ref()
-                    .filter(|e| ctx.app_in(FILE_MANAGERS) && is_program(e, ctx))
-                    .map(|e| (ctx.title.clone(), file_name(e)));
-            }
-            Action::Focus(_) | Action::Open(_) => {
-                self.typed = None;
-                self.picked = None;
-            }
+            Action::Click { .. } | Action::Focus(_) | Action::Open(_) => self.typed = None,
             _ => {}
         }
     }
@@ -302,11 +289,8 @@ impl Gate {
         }
         let mut ctx = ctx.clone();
         ctx.typed_here = self.line(a, &ctx);
-        ctx.picked = self
-            .picked
-            .as_ref()
-            .filter(|(title, _)| *title == ctx.title)
-            .map(|(_, name)| name.clone());
+        ctx.picked = self.selection.picked(&ctx);
+        ctx.again = self.selection.again(a, &ctx);
         let Assessment {
             class,
             why,
@@ -321,6 +305,7 @@ impl Gate {
         };
         let declared = self.declared.take();
         self.follow(a, &ctx);
+        self.selection.follow(a, &ctx);
         if refuse {
             return Decision::Refuse(why);
         }
@@ -409,14 +394,6 @@ impl Gate {
             approved: true,
             secret: req.secret,
         }
-    }
-}
-
-/// A file as its list shows it: the row's own name, or the text of its first cell.
-fn file_name(e: &Element) -> String {
-    match &e.value {
-        Some(v) if e.role == "edit" => v.clone(),
-        _ => e.name.clone(),
     }
 }
 

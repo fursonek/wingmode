@@ -10,7 +10,8 @@ use crate::commands::{self, Then, Written};
 use crate::context::{Context, Element, Kind};
 use crate::keys::{chord, enter_here, typed_at_button};
 use crate::lists::*;
-use crate::press::{click_on, press, press_blind, quoted};
+use crate::press::{click_on, opens, press, press_blind, quoted};
+use crate::selection::{Picked, same_place};
 use crate::words::{denied_word, names, norm};
 
 /// The rules' verdict on one action.
@@ -227,22 +228,17 @@ fn judge(a: &Action, ctx: &Context) -> Assessment {
         } => Assessment::safe(),
         Action::Click { target, count, .. } => match element {
             Some(e) => {
-                let opens = *count > 1
-                    && ctx.app_in(FILE_MANAGERS)
-                    && e.kind() != Kind::Acts
-                    && commands::is_program(e, ctx);
-                if opens {
-                    return Assessment::of(
-                        RiskClass::Run,
-                        format!("opening \"{}\" runs it", quoted(e)),
-                    );
+                let twice = *count > 1 || ctx.again;
+                let listed = ctx.app_in(FILE_MANAGERS) && e.kind() != Kind::Acts;
+                if twice && listed && commands::is_program(e, ctx) {
+                    return opens(&Picked::Program(quoted(e)));
                 }
                 click_on(element, matches!(target, Target::Pixel(_)), ctx)
             }
             None => press_blind(ctx),
         },
         Action::Drag { from, to } => {
-            let nowhere = hardly_moves(*from, *to);
+            let nowhere = same_place(*from, *to);
             match element {
                 Some(e) if let Some(w) = names(&e.name, BIN_WORDS) => {
                     Assessment::of(RiskClass::Delete, format!("this drops it into \"{w}\""))
@@ -259,17 +255,6 @@ fn judge(a: &Action, ctx: &Context) -> Assessment {
             }
         }
         _ => Assessment::safe(),
-    }
-}
-
-/// Whether a drag ends where it began, which is a click to what is there.
-fn hardly_moves(from: Target, to: Target) -> bool {
-    const SLACK: i32 = 12;
-    match (from, to) {
-        (Target::Pixel(a), Target::Pixel(b)) => {
-            (a.x - b.x).abs() <= SLACK && (a.y - b.y).abs() <= SLACK
-        }
-        _ => from == to,
     }
 }
 

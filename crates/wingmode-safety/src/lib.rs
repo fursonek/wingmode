@@ -16,6 +16,7 @@ pub mod lists;
 mod policy;
 mod press;
 mod risk;
+mod selection;
 #[cfg(test)]
 mod ways_round_tests;
 mod words;
@@ -24,4 +25,5 @@ pub use context::{Context, Element};
 pub use gate::{Decision, Gate, Permit, PhysicalApproval, ReviewRequest};
 pub use policy::Policy;
 pub use risk::{Assessment, classify, is_denied, page_is_denied};
+pub use selection::Picked;
 pub use words::is_plain_answer;
