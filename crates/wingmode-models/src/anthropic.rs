@@ -5,19 +5,27 @@
 //! server is told to fail rather than resize it, so the model's pixel coordinates always match
 //! the image the loop maps back to the screen.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use anthropic::error::{ApiErrorKind, ErrorCode};
 use anthropic::types::messages::{
     Base64ImageSourceMediaType, CacheControl, ContentBlockParam, EffortLevel, ImageBlockParam,
     ImageBlockParamSource, ImageTransformationsParam, ImageTransformationsParamOversizedImage,
-    MessageCreateParams, MessageParam, OutputConfig, StopReason, TextBlockParam,
+    Message, MessageCreateParams, MessageParam, OutputConfig, StopReason, TextBlockParam,
     ThinkingConfigAdaptive,
 };
+use anthropic::{CallError, StreamError};
 use base64::Engine as _;
-use wingmode_core::{Error, PlanReply, PlanRequest, Provider, Result, Usage};
+use wingmode_core::{
+    Error, PlanReply, PlanRequest, Provider, Result, ServiceError, Trouble, Usage,
+};
 
-/// The default model: fast and cheap enough to look at the screen on every step.
-pub const DEFAULT_MODEL: &str = "claude-haiku-5-5";
+use crate::lines::{Lines, answer};
+use crate::openai_compat::timeout_from_env;
+
+/// The service's name in messages to the person.
+const NAME: &str = "Claude";
 
 /// Thinking and its depth count against `max_tokens`, so never ask for less than this.
 const MIN_MAX_TOKENS: u32 = 4096;
@@ -37,17 +45,14 @@ pub struct ClaudeConfig {
 }
 
 impl ClaudeConfig {
-    /// Reads `WINGMODE_MODEL` (default `claude-haiku-5-5`), `WINGMODE_EFFORT` (default `low`)
-    /// and `WINGMODE_TIMEOUT_SECS`. Credentials come from the SDK's own variables.
-    pub fn from_env() -> Self {
-        let get = |k: &str| std::env::var(k).ok().filter(|v| !v.trim().is_empty());
+    /// `WINGMODE_TIMEOUT_SECS` changes how long a reply may take. Credentials come from the
+    /// SDK's own variables unless `api_key` is set.
+    pub fn new(model: impl Into<String>, effort: impl Into<String>) -> Self {
         Self {
-            model: get("WINGMODE_MODEL").unwrap_or_else(|| DEFAULT_MODEL.into()),
-            effort: get("WINGMODE_EFFORT").unwrap_or_else(|| "low".into()),
-            timeout: get("WINGMODE_TIMEOUT_SECS")
-                .and_then(|s| s.parse::<u64>().ok())
-                .map(Duration::from_secs)
-                .unwrap_or(Duration::from_secs(45)),
+            model: model.into(),
+            effort: effort.into(),
+            // Covers the whole streamed reply, not just the wait for its first byte.
+            timeout: timeout_from_env().unwrap_or(Duration::from_secs(90)),
             base_url: None,
             api_key: None,
         }
@@ -58,6 +63,83 @@ pub struct Claude {
     cfg: ClaudeConfig,
     effort: EffortLevel,
     client: anthropic::Client,
+    /// Let another Claude model answer a step this one's safety check declines by mistake.
+    fallbacks: AtomicBool,
+}
+
+/// The models whose requests may name a fallback. Haiku has none.
+fn has_fallback(model: &str) -> bool {
+    ["claude-opus-5", "claude-sonnet-5-", "claude-fable-5"]
+        .iter()
+        .any(|m| model.starts_with(m))
+}
+
+const FALLBACK_BETA: &str = "server-side-fallback-2026-07-01";
+
+/// What a failed call means for the person.
+fn call_error(model: &str, e: &CallError) -> Error {
+    let trouble = match e {
+        CallError::Api(a) if a.error_code() == Some(&ErrorCode::EnforcedSpendLimitReached) => {
+            Trouble::Credit
+        }
+        CallError::Api(a) => kind_of_trouble(a.kind()),
+        CallError::Timeout(_) | CallError::Connection(_) => Trouble::Unreachable,
+        // The credential could not be read or refreshed.
+        CallError::Request(_) => Trouble::Key,
+        _ => Trouble::Rejected,
+    };
+    trouble_with(model, trouble, e.to_string())
+}
+
+/// What a broken stream means.
+fn stream_error(model: &str, e: &StreamError) -> Error {
+    let trouble = match e {
+        StreamError::Event(e) => kind_of_trouble(e.kind()),
+        StreamError::Timeout(_) | StreamError::Connection(_) => Trouble::Unreachable,
+        _ => Trouble::Rejected,
+    };
+    trouble_with(model, trouble, e.to_string())
+}
+
+fn kind_of_trouble(kind: ApiErrorKind) -> Trouble {
+    use ApiErrorKind as K;
+    match kind {
+        K::Authentication | K::PermissionDenied => Trouble::Key,
+        K::PaymentRequired => Trouble::Credit,
+        K::NotFound => Trouble::Model,
+        K::RateLimit => Trouble::RateLimit,
+        K::RequestTimeout
+        | K::Conflict
+        | K::InternalServerError
+        | K::ServiceUnavailable
+        | K::GatewayTimeout
+        | K::Overloaded => Trouble::Busy,
+        _ => Trouble::Rejected,
+    }
+}
+
+fn trouble_with(model: &str, trouble: Trouble, detail: String) -> Error {
+    tracing::debug!(?trouble, %detail, "Claude did not answer");
+    // An account without credit is told so in a 400.
+    let trouble = if trouble == Trouble::Rejected && detail.contains("credit balance") {
+        Trouble::Credit
+    } else {
+        trouble
+    };
+    let e = ServiceError::new(NAME, trouble, detail);
+    match trouble {
+        Trouble::Key => e.say(
+            "Claude did not accept the API key. Copy it again from platform.claude.com, or run `ant auth login`.",
+        ),
+        Trouble::Credit => e.say(
+            "The Claude account is out of credit. Top it up at platform.claude.com, then try again.",
+        ),
+        Trouble::Model => e.say(format!(
+            "{model} is not available to this key. Pick another model in Settings."
+        )),
+        _ => e,
+    }
+    .into()
 }
 
 /// Whether a Claude credential variable is set; it outranks a stored key.
@@ -76,7 +158,7 @@ fn effort_level(word: &str) -> Result<EffortLevel> {
         "max" => EffortLevel::Max,
         other => {
             return Err(Error::Other(format!(
-                "WINGMODE_EFFORT must be low, medium, high, xhigh or max, not `{other}`"
+                "the effort must be low, medium, high, xhigh or max, not `{other}`"
             )));
         }
     })
@@ -100,6 +182,7 @@ impl Claude {
             .build()
             .map_err(|e| Error::Model(format!("Claude client: {e}")))?;
         Ok(Self {
+            fallbacks: AtomicBool::new(has_fallback(&cfg.model)),
             cfg,
             effort,
             client,
@@ -114,45 +197,23 @@ impl Claude {
     /// without sending a request to the model.
     pub async fn check_credentials(&self) -> Result<()> {
         self.client.authorization().await.map(|_| ()).map_err(|e| {
-            Error::Model(format!(
-                "no Claude credential: run `ant auth login`, or set ANTHROPIC_API_KEY ({e})"
-            ))
+            ServiceError::new(NAME, Trouble::Key, e.to_string())
+                .say(
+                    "Claude needs an API key. Add one from platform.claude.com in Settings, or run `ant auth login`.",
+                )
+                .into()
         })
-    }
-
-    /// Opens the connection to the API ahead of the first plan with a free request, so the TLS
-    /// handshake overlaps with capturing and encoding the screen. Spawn it on a runtime with a
-    /// worker thread.
-    pub fn warm(&self) -> impl Future<Output = ()> + Send + 'static {
-        let client = self.client.clone();
-        let model = self.cfg.model.clone();
-        async move {
-            let t = std::time::Instant::now();
-            let ok = client.models().retrieve(model.as_str()).await.is_ok();
-            tracing::debug!(ms = t.elapsed().as_millis() as u64, ok, "connection warmed");
-        }
     }
 
     /// Checks the key and the model with a free request (`GET /v1/models/{id}`), and says what is
     /// wrong in words a person can act on.
     pub async fn test_key(&self) -> Result<()> {
-        use anthropic::error::CallError as E;
-        match self.client.models().retrieve(self.cfg.model.as_str()).await {
-            Ok(_) => Ok(()),
-            Err(E::Api(e)) => Err(Error::Model(match e.status().as_u16() {
-                401 => {
-                    "Claude did not accept this key. Copy it again from platform.claude.com.".into()
-                }
-                403 => format!("This key may not use {}.", self.cfg.model),
-                404 => format!("{} is not available to this key.", self.cfg.model),
-                429 => "Claude asked to slow down. Try again in a minute.".into(),
-                s => format!("Claude answered {s}: {e}"),
-            })),
-            Err(E::Connection(_) | E::Timeout(_)) => Err(Error::Model(
-                "Could not reach Claude. Check the internet connection.".into(),
-            )),
-            Err(e) => Err(Error::Model(format!("Claude: {e}"))),
-        }
+        self.client
+            .models()
+            .retrieve(self.cfg.model.as_str())
+            .await
+            .map(|_| ())
+            .map_err(|e| call_error(&self.cfg.model, &e))
     }
 
     fn params(&self, req: &PlanRequest) -> MessageCreateParams {
@@ -183,41 +244,43 @@ impl Claude {
         .thinking(ThinkingConfigAdaptive::new())
         .output_config(OutputConfig::new().effort(self.effort.clone()))
     }
+
+    /// A request that did not get through. `None` when it is worth sending again, now without
+    /// the fallback model: an account or a proxy may not know that beta.
+    fn failed(&self, e: &CallError, had_fallback: bool) -> Option<Error> {
+        if had_fallback
+            && matches!(e, CallError::Api(a) if a.kind() == ApiErrorKind::BadRequest)
+            && !e.to_string().contains("credit balance")
+        {
+            tracing::debug!("asking again without a fallback model: {e}");
+            self.fallbacks.store(false, Ordering::Relaxed);
+            return None;
+        }
+        Some(call_error(&self.cfg.model, e))
+    }
 }
 
-/// Splits streamed text into finished lines.
-#[derive(Default)]
-struct Lines(String);
-
-impl Lines {
-    fn push(&mut self, delta: &str, on_line: &(dyn Fn(&str) + Sync)) {
-        self.0.push_str(delta);
-        while let Some(i) = self.0.find('\n') {
-            on_line(self.0[..i].trim_end_matches('\r'));
-            self.0.drain(..=i);
-        }
-    }
-
-    fn finish(self, on_line: &(dyn Fn(&str) + Sync)) {
-        if !self.0.trim().is_empty() {
-            on_line(self.0.trim_end_matches('\r'));
-        }
-    }
+/// `params` with the service's own choice of fallback model.
+fn with_fallback(params: MessageCreateParams) -> MessageCreateParams {
+    params.extra_field("fallbacks", "default")
 }
 
 impl Claude {
-    fn reply(&self, message: &anthropic::types::messages::Message) -> Result<PlanReply> {
+    fn reply(&self, message: &Message) -> Result<PlanReply> {
         let text = message.text();
         match &message.stop_reason {
             Some(StopReason::Refusal) => {
-                return Err(Error::Model(format!(
-                    "Claude declined this step: {:?}",
-                    message.stop_details
-                )));
+                return Err(ServiceError::new(
+                    NAME,
+                    Trouble::Refused,
+                    format!("{:?}", message.stop_details),
+                )
+                .into());
             }
             Some(StopReason::MaxTokens) if text.trim().is_empty() => {
                 return Err(Error::Model(
-                    "Claude ran out of tokens before writing a plan; lower WINGMODE_EFFORT".into(),
+                    "Claude thought for too long to write a plan. Lower the thinking effort in Settings."
+                        .into(),
                 ));
             }
             _ => {}
@@ -238,19 +301,45 @@ impl Claude {
             output = usage.output_tokens,
             "Claude replied"
         );
-        Ok(PlanReply { text, usage })
+        Ok(PlanReply {
+            text: answer(&text),
+            usage,
+        })
     }
 }
 
 impl Provider for Claude {
+    /// Reads the model's description, a free request.
+    fn warm(&self) -> impl Future<Output = ()> + Send + 'static {
+        let client = self.client.clone();
+        let model = self.cfg.model.clone();
+        async move {
+            let t = std::time::Instant::now();
+            let ok = client.models().retrieve(model.as_str()).await.is_ok();
+            tracing::debug!(ms = t.elapsed().as_millis() as u64, ok, "connection warmed");
+        }
+    }
+
     async fn plan(&self, req: &PlanRequest) -> Result<PlanReply> {
-        let message = self
-            .client
-            .messages()
-            .create(self.params(req))
-            .await
-            .map_err(|e| Error::Model(format!("Claude: {e}")))?;
-        self.reply(&message)
+        loop {
+            let fallback = self.fallbacks.load(Ordering::Relaxed);
+            let mut params = self.params(req);
+            if fallback {
+                params = with_fallback(params);
+            }
+            let mut call = self.client.messages().create(params);
+            if fallback {
+                call = call.header("anthropic-beta", FALLBACK_BETA);
+            }
+            match call.await {
+                Ok(message) => return self.reply(&message),
+                Err(e) => {
+                    if let Some(e) = self.failed(&e, fallback) {
+                        return Err(e);
+                    }
+                }
+            }
+        }
     }
 
     async fn plan_streaming(
@@ -258,24 +347,34 @@ impl Provider for Claude {
         req: &PlanRequest,
         on_line: &(dyn Fn(&str) + Sync),
     ) -> Result<PlanReply> {
-        fn err(e: impl std::fmt::Display) -> Error {
-            Error::Model(format!("Claude: {e}"))
-        }
-        let mut stream = self
-            .client
-            .messages()
-            .create_stream(self.params(req))
-            .accumulate()
-            .await
-            .map_err(err)?;
+        let broken = |e: StreamError| stream_error(&self.cfg.model, &e);
+        let mut stream = loop {
+            let fallback = self.fallbacks.load(Ordering::Relaxed);
+            let mut params = self.params(req);
+            if fallback {
+                params = with_fallback(params);
+            }
+            let mut call = self.client.messages().create_stream(params);
+            if fallback {
+                call = call.header("anthropic-beta", FALLBACK_BETA);
+            }
+            match call.accumulate().await {
+                Ok(s) => break s,
+                Err(e) => {
+                    if let Some(e) = self.failed(&e, fallback) {
+                        return Err(e);
+                    }
+                }
+            }
+        };
         let mut lines = Lines::default();
-        while let Some(event) = stream.try_next().await.map_err(err)? {
+        while let Some(event) = stream.try_next().await.map_err(broken)? {
             if let Some(delta) = event.text_delta() {
                 lines.push(delta, on_line);
             }
         }
         lines.finish(on_line);
-        let message = stream.final_message().await.map_err(err)?;
+        let message = stream.final_message().await.map_err(broken)?;
         self.reply(&message)
     }
 }
@@ -287,13 +386,14 @@ mod tests {
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
+    const DEFAULT_MODEL: &str = "claude-haiku-5-5";
+
     fn config(url: String) -> ClaudeConfig {
         ClaudeConfig {
-            model: DEFAULT_MODEL.into(),
-            effort: "low".into(),
             timeout: Duration::from_secs(5),
             base_url: Some(url),
             api_key: Some("test-key".into()),
+            ..ClaudeConfig::new(DEFAULT_MODEL, "low")
         }
     }
 
@@ -358,6 +458,8 @@ mod tests {
         assert_eq!(content[0]["transformations"]["oversized_image"], "error");
         assert_eq!(content[1]["text"], "Task: open Notepad");
         assert!(sent.get("temperature").is_none());
+        // Haiku has no fallback and rejects a request that names one.
+        assert!(sent.get("fallbacks").is_none());
     }
 
     #[tokio::test]
@@ -368,30 +470,95 @@ mod tests {
             .mount(&server)
             .await;
         let claude = Claude::new(config(server.uri())).unwrap();
-        let err = claude.plan(&request()).await.unwrap_err().to_string();
-        assert!(err.contains("declined"), "{err}");
+        let err = claude.plan(&request()).await.unwrap_err();
+        assert_eq!(err.trouble(), Some(Trouble::Refused));
+        assert!(err.to_string().contains("declined"), "{err}");
     }
 
-    #[test]
-    fn lines_come_out_whole() {
-        let got = std::sync::Mutex::new(Vec::new());
-        let push = |l: &str| got.lock().unwrap().push(l.to_string());
-        let mut lines = Lines::default();
-        for d in [
-            "wp \"Open",
-            " Notepad\"\nkey w",
-            "in\r\n",
-            "type \"nó",
-            "tes\"\nwait 2",
+    /// Opus and Sonnet may hand a step to another model. A server that does not know the field
+    /// is asked again without it, once.
+    #[tokio::test]
+    async fn a_fallback_is_asked_for_and_can_be_refused() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(wiremock::matchers::header("anthropic-beta", FALLBACK_BETA))
+            .and(wiremock::matchers::body_partial_json(
+                json!({"fallbacks": "default"}),
+            ))
+            .respond_with(ResponseTemplate::new(400).set_body_json(json!({
+                "type": "error",
+                "error": {"type": "invalid_request_error", "message": "fallbacks: Extra inputs"}
+            })))
+            .with_priority(1)
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(reply("end_turn", "done")))
+            .with_priority(2)
+            .expect(2)
+            .mount(&server)
+            .await;
+        let claude = Claude::new(ClaudeConfig {
+            model: "claude-sonnet-5-6".into(),
+            ..config(server.uri())
+        })
+        .unwrap();
+        assert_eq!(claude.plan(&request()).await.unwrap().text, "done");
+        assert_eq!(claude.plan(&request()).await.unwrap().text, "done");
+    }
+
+    #[tokio::test]
+    async fn errors_say_what_to_do() {
+        for (status, kind, said, trouble, words) in [
+            (
+                401,
+                "authentication_error",
+                "invalid x-api-key",
+                Trouble::Key,
+                "platform.claude.com",
+            ),
+            (
+                404,
+                "not_found_error",
+                "model: x",
+                Trouble::Model,
+                "Pick another model",
+            ),
+            (529, "overloaded_error", "Overloaded", Trouble::Busy, "busy"),
+            (
+                429,
+                "rate_limit_error",
+                "slow",
+                Trouble::RateLimit,
+                "slow down",
+            ),
+            (
+                400,
+                "invalid_request_error",
+                "Your credit balance is too low",
+                Trouble::Credit,
+                "out of credit",
+            ),
         ] {
-            lines.push(d, &push);
+            let server = MockServer::start().await;
+            Mock::given(method("POST"))
+                .respond_with(ResponseTemplate::new(status).set_body_json(json!({
+                    "type": "error", "error": {"type": kind, "message": said}
+                })))
+                .mount(&server)
+                .await;
+            let claude = Claude::new(config(server.uri())).unwrap();
+            let e = claude.plan(&request()).await.unwrap_err();
+            assert_eq!(e.trouble(), Some(trouble), "{status}");
+            assert!(e.to_string().contains(words), "{e}");
         }
-        assert_eq!(got.lock().unwrap().len(), 3);
-        lines.finish(&push);
-        assert_eq!(
-            *got.lock().unwrap(),
-            ["wp \"Open Notepad\"", "key win", "type \"nótes\"", "wait 2"]
-        );
+        let e = Claude::new(config("http://127.0.0.1:9".into()))
+            .unwrap()
+            .plan(&request())
+            .await
+            .unwrap_err();
+        assert!(e.is_transient(), "{e}");
     }
 
     #[tokio::test]
