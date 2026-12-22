@@ -58,6 +58,8 @@ pub struct Foreground {
     /// Executable file name, lowercase, such as `outlook.exe`.
     pub app: String,
     pub title: String,
+    /// The app runs as administrator and Wingmode does not, so the system drops its input.
+    pub elevated: bool,
 }
 
 /// Mouse and keyboard injection. Coordinates are physical pixels on the virtual desktop.
