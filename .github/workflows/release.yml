@@ -1,0 +1,74 @@
+name: release
+
+# A tag such as v0.1.0 builds the installer and the zip and puts them in a draft release.
+# A person reads the draft, tries the installer and publishes it.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup show active-toolchain
+      - name: The tag is the version
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $version = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages |
+            Where-Object name -EQ 'wingmode-app' | Select-Object -ExpandProperty version
+          if ("v$version" -ne $env:GITHUB_REF_NAME) {
+            throw "the tag is $env:GITHUB_REF_NAME and Cargo.toml says $version"
+          }
+      - run: cargo test --workspace --locked
+      - run: cargo install cargo-about --version ^0.8 --locked
+      - run: dotnet tool install --global wix --version 5.0.2
+      - run: pwsh packaging/windows/build.ps1
+        env:
+          # A command that signs the file it is given last. Unset, the files stay unsigned.
+          WINGMODE_SIGN: ${{ secrets.WINGMODE_SIGN }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64
+          path: |
+            dist/*.msi
+            dist/*.zip
+            dist/SHA256SUMS
+          if-no-files-found: error
+
+  draft:
+    needs: windows
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      # Lets anyone check that a file came from this workflow: gh attestation verify
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-x64
+          path: dist
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            dist/*.msi
+            dist/*.zip
+      - name: Draft the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          awk "/^## /{on = index(\$0, \"${GITHUB_REF_NAME#v}\")} on" CHANGELOG.md > notes.md
+          gh release create "$GITHUB_REF_NAME" --draft --title "Wingmode ${GITHUB_REF_NAME#v}" \
+            --notes-file notes.md dist/*.msi dist/*.zip dist/SHA256SUMS
