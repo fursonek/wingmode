@@ -1,0 +1,36 @@
+[package]
+name = "wingmode-mcp"
+description = "Model Context Protocol for Wingmode: its eyes and hands for other agents, and other programs' tools for its flights."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[dependencies]
+wingmode-config.workspace = true
+wingmode-core.workspace = true
+wingmode-models.workspace = true
+base64.workspace = true
+http = "1.4"
+rmcp = { version = "3.16.0", default-features = false, features = [
+    "server",
+    "client",
+    "transport-io",
+    "transport-child-process",
+    "transport-streamable-http-client-reqwest",
+    "which-command",
+] }
+serde_json.workspace = true
+tokio = { workspace = true, features = ["io-std", "process", "rt-multi-thread", "sync"] }
+tracing.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+process-wrap = { version = "11.1.0", default-features = false, features = ["tokio1", "creation-flags"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["io-util"] }
+
+[lints]
+workspace = true
