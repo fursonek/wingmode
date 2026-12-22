@@ -43,6 +43,23 @@ pub const DENY_WORDS: &[&str] = &[
     "menedżer poświadczeń",
 ];
 
+/// Addresses that run a script or start another program with what stands behind them. So do
+/// those that begin with `ms-`.
+pub const RUN_SCHEMES: &[&str] = &[
+    "javascript",
+    "vbscript",
+    "search-ms",
+    "search",
+    "shell",
+    "res",
+    "ldap",
+    "powershell",
+    "vscode",
+    "vscode-insiders",
+    "cursor",
+    "steam",
+];
+
 /// Where a Tab goes to the next cell.
 pub const SPREADSHEETS: &[&str] = &["excel.exe", "soffice.bin", "scalc.exe", "et.exe"];
 

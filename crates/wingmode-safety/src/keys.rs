@@ -55,6 +55,11 @@ pub(crate) fn enter_here(ctx: &Context, at: Option<&Element>, w: Written<'_>) ->
         return press(e, ctx);
     }
     let browser = ctx.app_in(BROWSERS);
+    if browser && !e.in_page && commands::browser_bar(ctx, e, w) {
+        let line = w.line.or(ctx.typed_here.as_deref());
+        let line = line.or(e.value.as_deref()).unwrap_or_default();
+        return Assessment::command(line, "this address runs a script or starts another program");
+    }
     let chat = ctx.app_in(MESSENGERS) || (browser && ctx.host_in(CHAT_HOSTS));
     if (chat && e.searches_in_chat()) || (!chat && e.searches()) {
         return Assessment::safe();

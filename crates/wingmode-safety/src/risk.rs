@@ -170,10 +170,17 @@ pub fn classify(a: &Action, ctx: &Context) -> Assessment {
             Action::Type { target: None, .. } => own(&ctx.focused),
             _ => own(&ctx.element),
         };
-        if !leaves {
-            return Assessment::refused(format!("Wingmode does not act on {p}"));
-        }
+        let r = leaves.then(|| judge(a, ctx));
+        // A script typed into the address bar runs in the page.
+        return r
+            .filter(|r| r.command.is_none())
+            .unwrap_or_else(|| Assessment::refused(format!("Wingmode does not act on {p}")));
     }
+    judge(a, ctx)
+}
+
+/// What an action does in a window Wingmode may act in.
+fn judge(a: &Action, ctx: &Context) -> Assessment {
     let element = ctx.element.as_ref();
     match a {
         Action::Key(c) => chord(c, ctx),

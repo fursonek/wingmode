@@ -218,6 +218,35 @@ pub(crate) fn address_bar(ctx: &Context, e: &Element, w: Written<'_>) -> Assessm
     send_off(ctx, w, Place::AddressBar, must_see, BY_ADDRESS)
 }
 
+/// Whether the address in a browser's own box runs a script in the page in front, or hands a
+/// command to another program. The box adds an ending it guessed, so what was typed counts as
+/// much as what it shows.
+pub(crate) fn browser_bar(ctx: &Context, e: &Element, w: Written<'_>) -> bool {
+    let runs = |text: &str| {
+        let line: String = norm(text)
+            .chars()
+            .filter(|c| !c.is_whitespace() && !c.is_control())
+            .collect();
+        let Some((scheme, _)) = line.split_once(':') else {
+            return false;
+        };
+        // Where a part was not seen typed, it may stand anywhere.
+        let unseen = text.contains(UNSEEN);
+        let is = |s: &&str| scheme == *s || (unseen && line.contains(&format!("{s}:")));
+        RUN_SCHEMES.iter().any(is) || scheme.starts_with("ms-")
+    };
+    let typed = w.line.or(ctx.typed_here.as_deref()).unwrap_or_default();
+    let shows = match w.then {
+        Then::Instead => "",
+        _ => e.value.as_deref().unwrap_or_default(),
+    };
+    let more = match w.then {
+        Then::Behind(more) => more,
+        _ => "",
+    };
+    runs(typed) || runs(shows) || runs(&format!("{shows}{more}"))
+}
+
 /// The button that goes where the address bar says: `Go to "Downloads"`.
 pub(crate) fn go_button(e: &Element, ctx: &Context) -> Option<Assessment> {
     let word = names(&e.name, GO_WORDS)?;

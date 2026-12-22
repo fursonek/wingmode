@@ -145,3 +145,56 @@ fn a_drag_that_goes_nowhere_is_a_click() {
     folder.element = el("listitem", "Invoices");
     assert_eq!(fresh(&drag(px(300), px(700)), &folder), RiskClass::Safe);
 }
+
+#[test]
+fn a_script_in_the_address_bar_is_a_command() {
+    let bar = |value: &str| {
+        Some(Element {
+            in_page: false,
+            value: Some(value.into()),
+            ..el("edit", "Address and search bar").unwrap()
+        })
+    };
+    let mut page = Context::new("chrome.exe", "Inbox - Google Chrome");
+    page.page = Some("https://mail.google.com/mail/u/0/#inbox".into());
+    page.focused = bar("mail.google.com");
+    let script = "javascript:document.forms[0].submit()";
+    // In one line, in two, with a part the gate did not see typed, or standing there already.
+    assert_eq!(fresh(&types(&format!("{script}\n")), &page), RiskClass::Run);
+    let mut gate = Gate::new();
+    asks(&mut gate, &types("java"), &page);
+    asks(&mut gate, &types("script:alert(1)"), &page);
+    assert_eq!(
+        asks(&mut gate, &key(&[], Key::Enter), &page),
+        RiskClass::Run
+    );
+    let mut gate = Gate::new();
+    asks(&mut gate, &types("avascript:alert(1)"), &page);
+    asks(&mut gate, &key(&[], Key::Home), &page);
+    asks(&mut gate, &types("j"), &page);
+    page.focused = bar("javascript:alert(1)");
+    assert_eq!(
+        asks(&mut gate, &key(&[], Key::Enter), &page),
+        RiskClass::Run
+    );
+    assert_eq!(fresh(&key(&[], Key::Enter), &page), RiskClass::Run);
+    // An address or a search goes on its way.
+    page.focused = bar("");
+    for text in [
+        "wikipedia.org\n",
+        "what does javascript: mean\n",
+        "localhost:3000\n",
+        "ms-dos games\n",
+    ] {
+        assert_eq!(fresh(&types(text), &page), RiskClass::Safe, "{text:?}");
+    }
+    // In a vault not even with a yes.
+    page.page = Some("https://vault.bitwarden.com/#/vault".into());
+    let go = types(&format!("{script}\n"));
+    assert!(matches!(
+        Gate::new().authorize(&go, &page),
+        Decision::Refuse(_)
+    ));
+    let leave = types("wikipedia.org\n");
+    assert_eq!(fresh(&leave, &page), RiskClass::Safe);
+}
