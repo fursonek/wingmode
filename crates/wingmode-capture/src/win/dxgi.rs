@@ -300,10 +300,12 @@ impl DxgiCapture {
         Ok(data)
     }
 
-    fn dirty_rects(&mut self, info: &DXGI_OUTDUPL_FRAME_INFO) -> Vec<Rect> {
+    /// The regions that changed since the last frame, or `None` when DXGI could not say
+    /// (then only a full copy is safe: a partial one would keep stale pixels).
+    fn dirty_rects(&mut self, info: &DXGI_OUTDUPL_FRAME_INFO) -> Option<Vec<Rect>> {
         let size = info.TotalMetadataBufferSize as usize;
         if size == 0 {
-            return Vec::new();
+            return None;
         }
         if self.meta.len() < size {
             self.meta.resize(size, 0);
@@ -327,6 +329,8 @@ impl DxgiCapture {
                     let r = m.DestinationRect;
                     rects.push(Rect::from_ltrb(r.left, r.top, r.right, r.bottom));
                 }
+            } else {
+                return None;
             }
             if self
                 .dup
@@ -338,9 +342,11 @@ impl DxgiCapture {
                     let r: RECT = std::ptr::read_unaligned(ptr.cast::<RECT>().add(i));
                     rects.push(Rect::from_ltrb(r.left, r.top, r.right, r.bottom));
                 }
+            } else {
+                return None;
             }
         }
-        rects
+        Some(rects)
     }
 
     fn acquire(&mut self, timeout: Duration) -> Result<Option<Frame>> {
@@ -372,11 +378,12 @@ impl DxgiCapture {
         if info.LastPresentTime == 0 {
             return Ok(None);
         }
-        let dirty = if self.last.is_some() {
+        let known_dirty = if self.last.is_some() {
             self.dirty_rects(&info)
         } else {
-            Vec::new()
+            None
         };
+        let dirty = known_dirty.clone().unwrap_or_default();
         let resource =
             resource.ok_or_else(|| Error::Capture("AcquireNextFrame gave no resource".into()))?;
         let tex: ID3D11Texture2D = resource.cast().map_err(|e| err("ID3D11Texture2D", e))?;
@@ -397,6 +404,7 @@ impl DxgiCapture {
             .map(|&(x0, y0, x1, y1)| u64::from(x1 - x0) * u64::from(y1 - y0))
             .sum();
         let use_partial = had_matching_staging
+            && known_dirty.is_some()
             && self.last.is_some()
             && !clamped.is_empty()
             && clamped.len() <= 16
@@ -426,11 +434,19 @@ impl DxgiCapture {
                     );
                 }
             }
-            self.read_staging_regions(&staging, desc.Width, desc.Height, &prev.data, &clamped)?
+            self.read_staging_regions(&staging, desc.Width, desc.Height, &prev.data, &clamped)
         } else {
             // SAFETY: both textures belong to `self.device` and have the same size and format.
             unsafe { self.context.CopyResource(&staging, &tex) };
-            self.read_staging(&staging, desc.Width, desc.Height)?
+            self.read_staging(&staging, desc.Width, desc.Height)
+        };
+        let data = match data {
+            Ok(d) => d,
+            Err(e) => {
+                // This frame's changes were never read: the next frame must be a full copy.
+                self.last = None;
+                return Err(e);
+            }
         };
         self.seq += 1;
         let frame = Frame {
