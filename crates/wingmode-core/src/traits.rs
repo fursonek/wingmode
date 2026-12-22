@@ -74,6 +74,17 @@ pub trait Injector {
     /// Brings forward the first visible top-level window whose title contains `query`
     /// (case-insensitive). Returns the matched title, or `None` if nothing matched.
     fn focus_window(&mut self, query: &str) -> Result<Option<String>>;
+    /// Puts a long text in at once, through the clipboard, and gives the person's own
+    /// clipboard back. `Ok(false)` when it did not happen and the text must be typed.
+    fn paste_text(&mut self, _text: &str) -> Result<bool> {
+        Ok(false)
+    }
+    /// Starts the installed app that `what` names, or opens an `https://` address in the
+    /// default browser. Returns the app's own name or the address, or `None` if no installed
+    /// app matches.
+    fn open(&mut self, _what: &str) -> Result<Option<String>> {
+        Ok(None)
+    }
     /// Releases every key and button Wingmode is holding. Always allowed.
     fn release_all(&mut self) -> Result<()>;
     /// The window that would receive the next key press, if the platform can tell.
