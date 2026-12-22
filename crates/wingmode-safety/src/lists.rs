@@ -43,6 +43,9 @@ pub const DENY_WORDS: &[&str] = &[
     "menedżer poświadczeń",
 ];
 
+/// Where a Tab goes to the next cell.
+pub const SPREADSHEETS: &[&str] = &["excel.exe", "soffice.bin", "scalc.exe", "et.exe"];
+
 /// Where Enter runs a command.
 pub const TERMINALS: &[&str] = &[
     "cmd.exe",

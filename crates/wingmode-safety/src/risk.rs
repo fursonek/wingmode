@@ -8,9 +8,9 @@ use wingmode_core::{Action, Key, Modifier, MouseButton, RiskClass, Target};
 
 use crate::commands::{self, Then, Written};
 use crate::context::{Context, Element, Kind};
-use crate::keys::{chord, enter_here};
+use crate::keys::{chord, enter_here, typed_at_button};
 use crate::lists::*;
-use crate::press::{press, press_blind, quoted};
+use crate::press::{click_on, press, press_blind, quoted};
 use crate::words::{denied_word, names, norm};
 
 /// The rules' verdict on one action.
@@ -73,7 +73,7 @@ impl Assessment {
         self.class == RiskClass::Safe
     }
 
-    fn max(self, other: Self) -> Self {
+    pub(crate) fn max(self, other: Self) -> Self {
         let secret = self.secret || other.secret;
         let top = if other.refuse || (!self.refuse && other.class > self.class) {
             other
@@ -183,11 +183,18 @@ pub fn classify(a: &Action, ctx: &Context) -> Assessment {
             } else {
                 ctx.focused.as_ref()
             };
-            let mut r = Assessment::safe();
+            // The text goes where a click puts the keyboard, or where it is: on a button it
+            // presses, however little it writes.
+            let mut r = match target {
+                Some(t) => click_on(element, matches!(t, Target::Pixel(_)), ctx),
+                None => typed_at_button(text, ctx),
+            };
             if field.is_some_and(Element::is_secret) {
-                r = Assessment::secret("this is a password or code field");
+                r = r.max(Assessment::secret("this is a password or code field"));
             } else if text.contains('\t') && ctx.password_near {
-                r = Assessment::secret("the Tab in this text may move into a password field");
+                r = r.max(Assessment::secret(
+                    "the Tab in this text may move into a password field",
+                ));
             }
             if text.contains(['\n', '\r']) {
                 let typed = text.trim_end_matches(['\n', '\r']);
@@ -223,24 +230,39 @@ pub fn classify(a: &Action, ctx: &Context) -> Assessment {
                         format!("opening \"{}\" runs it", quoted(e)),
                     );
                 }
-                let r = press(e, ctx);
-                // A pane or a canvas with no name says nothing about what is drawn there.
-                if r.class == RiskClass::Safe
-                    && matches!(target, Target::Pixel(_))
-                    && e.kind() == Kind::Label
-                    && e.name.trim().is_empty()
-                {
-                    return press_blind(ctx);
-                }
-                r
+                click_on(element, matches!(target, Target::Pixel(_)), ctx)
             }
             None => press_blind(ctx),
         },
-        Action::Drag { .. } => match element.and_then(|e| names(&e.name, BIN_WORDS)) {
-            Some(w) => Assessment::of(RiskClass::Delete, format!("this drops it into \"{w}\"")),
-            None => Assessment::safe(),
-        },
+        Action::Drag { from, to } => {
+            let nowhere = hardly_moves(*from, *to);
+            match element {
+                Some(e) if let Some(w) = names(&e.name, BIN_WORDS) => {
+                    Assessment::of(RiskClass::Delete, format!("this drops it into \"{w}\""))
+                }
+                _ if nowhere => click_on(element, true, ctx),
+                Some(e) if ctx.app_in(FILE_MANAGERS) && commands::is_program(e, ctx) => {
+                    Assessment::of(
+                        RiskClass::Run,
+                        format!("dropping something on \"{}\" runs it", quoted(e)),
+                    )
+                }
+                Some(e) => press(e, ctx),
+                None => Assessment::safe(),
+            }
+        }
         _ => Assessment::safe(),
+    }
+}
+
+/// Whether a drag ends where it began, which is a click to what is there.
+fn hardly_moves(from: Target, to: Target) -> bool {
+    const SLACK: i32 = 12;
+    match (from, to) {
+        (Target::Pixel(a), Target::Pixel(b)) => {
+            (a.x - b.x).abs() <= SLACK && (a.y - b.y).abs() <= SLACK
+        }
+        _ => from == to,
     }
 }
 

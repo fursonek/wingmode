@@ -166,26 +166,80 @@ pub(crate) fn chord(c: &Chord, ctx: &Context) -> Assessment {
             "Ctrl+Shift+Enter starts it as administrator",
         ),
         Key::Enter if !alt => enter_here(ctx, None, Written::default()),
-        Key::Space if !ctrl && !alt && !win => match &ctx.focused {
-            Some(e) if !e.is_field() && e.kind() != Kind::Picks => press(e, ctx),
-            _ => Assessment::safe(),
-        },
+        Key::Space if !ctrl && !alt && !win => space(ctx),
         Key::Char('s') if alt && sends => {
             Assessment::of(RiskClass::Send, "Alt+S sends the message")
         }
-        // "Y" or Alt+Y answers a dialog whose button has the keyboard.
-        Key::Char(k) if !ctrl && !win => match &ctx.focused {
-            Some(e) if e.kind() == Kind::Acts && matches!(k, 'y' | 't' | 'j' | 's' | 'o') => {
-                if ctx.is_run_dialog() {
-                    commands::run_dialog(ctx, Written::default())
-                } else {
-                    agreeing_to(e, ctx)
-                }
-            }
-            _ => Assessment::safe(),
-        },
+        Key::Char(k) if !ctrl && !win => letter(k, ctx),
         _ => Assessment::safe(),
     }
+}
+
+/// Space presses the button that has the keyboard.
+fn space(ctx: &Context) -> Assessment {
+    match &ctx.focused {
+        Some(e) if !e.is_field() && e.kind() != Kind::Picks => press(e, ctx),
+        Some(_) => Assessment::safe(),
+        None => intended(ctx),
+    }
+}
+
+/// "Y" or Alt+Y answers a dialog whose button has the keyboard.
+fn letter(k: char, ctx: &Context) -> Assessment {
+    match &ctx.focused {
+        Some(e) if e.kind() == Kind::Acts && answers(k) => {
+            if ctx.is_run_dialog() {
+                commands::run_dialog(ctx, Written::default())
+            } else {
+                agreeing_to(e, ctx)
+            }
+        }
+        _ => Assessment::safe(),
+    }
+}
+
+/// The letters that say yes in the languages Windows comes in.
+fn answers(k: char) -> bool {
+    matches!(k.to_ascii_lowercase(), 'y' | 't' | 'j' | 's' | 'o')
+}
+
+/// Text typed where the keyboard is, when that is a button: to a button letters and spaces are
+/// keys.
+pub(crate) fn typed_at_button(text: &str, ctx: &Context) -> Assessment {
+    let mut r = Assessment::safe();
+    if tabs_onto_a_button(text, ctx) {
+        r = Assessment::of(
+            RiskClass::Send,
+            "a Tab moves on to a control Wingmode did not see, and the key behind it presses it",
+        );
+    }
+    let kind = ctx.focused.as_ref().map(Element::kind);
+    let presses = matches!(kind, Some(Kind::Acts | Kind::Ticks));
+    // A web page may draw a field as a plain box: words in it are words.
+    if text.contains(' ') && (presses || text.trim().is_empty()) {
+        r = r.max(space(ctx));
+    }
+    match text.chars().find(|c| answers(*c)) {
+        Some(k) if presses => r.max(letter(k, ctx)),
+        _ => r,
+    }
+}
+
+/// Whether `text` leaves a field with a Tab and then types a space or Enter, which presses what
+/// comes next: often "Send". In a document or a table a Tab is part of the text.
+fn tabs_onto_a_button(text: &str, ctx: &Context) -> bool {
+    let behind = |s: &str| s.starts_with([' ', '\n', '\r']);
+    let browser = ctx.app_in(BROWSERS);
+    let writes = match browser {
+        true => ctx.host_in(EDITOR_HOSTS),
+        false => {
+            ctx.app_in(EDITORS)
+                || ctx.app_in(SPREADSHEETS)
+                || ctx.app_in(TERMINALS)
+                || ctx.focused.as_ref().is_some_and(|e| e.role == "document")
+        }
+    };
+    !writes && text.split('\t').skip(1).any(behind)
 }
 
 /// The keyboard is in a text field, such as a file's name while renaming it.

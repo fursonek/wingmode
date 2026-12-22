@@ -1,6 +1,6 @@
 //! Ways round the rules that reviews found, each closed.
 
-use wingmode_core::{Action, Chord, Key, Modifier, RiskClass};
+use wingmode_core::{Action, Chord, Key, Modifier, Point, RiskClass, Target};
 
 use crate::{Context, Decision, Element, Gate};
 
@@ -74,4 +74,74 @@ fn a_channel_called_research_is_not_a_search_box() {
     let mut page = Context::new("chrome.exe", "Lost and found - Google Chrome");
     page.focused = el("edit", "Comment on lost and found");
     assert_eq!(fresh(&enter, &page), RiskClass::Send);
+}
+
+#[test]
+fn typing_at_a_button_presses_it() {
+    // By its id or its place: the click comes before the text.
+    let mut page = Context::new("chrome.exe", "Compose - Google Chrome");
+    page.around = "New message".into();
+    let at = |target| Action::Type {
+        target: Some(target),
+        text: "x".into(),
+    };
+    for (name, class) in [
+        ("Send", RiskClass::Send),
+        ("Buy now", RiskClass::Pay),
+        ("Bold", RiskClass::Safe),
+    ] {
+        page.element = el("button", name);
+        assert_eq!(fresh(&at(Target::Element(5)), &page), class, "{name}");
+        assert_eq!(fresh(&at(Target::Pixel(Point::new(9, 9))), &page), class);
+    }
+    // Where the keyboard is: a space presses the button, a letter answers the dialog.
+    let mut dialog = Context::new("explorer.exe", "Delete File");
+    dialog.around = "Are you sure you want to permanently delete this file?".into();
+    for on in ["Yes", "No"] {
+        dialog.focused = el("button", on);
+        assert_eq!(fresh(&types("y"), &dialog), RiskClass::Delete, "{on}");
+    }
+    dialog.focused = el("button", "Yes");
+    assert_eq!(fresh(&types(" "), &dialog), RiskClass::Delete);
+    // Words in a field stay words.
+    page.focused = el("edit", "To");
+    assert_eq!(fresh(&types("Joe Doe"), &page), RiskClass::Safe);
+}
+
+#[test]
+fn a_tab_does_not_carry_a_press_to_the_next_control() {
+    let mut mail = Context::new("chrome.exe", "Compose - Google Chrome");
+    mail.page = Some("https://mail.google.com/mail/u/0/#inbox".into());
+    mail.focused = el("edit", "Message Body");
+    for text in ["Hi\t ", "Hi\t\n"] {
+        assert_eq!(fresh(&types(text), &mail), RiskClass::Send, "{text:?}");
+    }
+    assert_eq!(fresh(&types("Ann\tSmith Jr\t"), &mail), RiskClass::Safe);
+    // Rows of a table and an indented text are not that.
+    let excel = Context::new("excel.exe", "Budget - Excel");
+    assert_eq!(fresh(&types("a\t\nb\tc\n"), &excel), RiskClass::Safe);
+    let mut notes = Context::new("notepad.exe", "Untitled - Notepad");
+    notes.focused = el("document", "Text editor");
+    assert_eq!(fresh(&types("list:\n\t one\n"), &notes), RiskClass::Safe);
+}
+
+#[test]
+fn a_drag_that_goes_nowhere_is_a_click() {
+    let mut page = Context::new("chrome.exe", "Checkout - Google Chrome");
+    page.element = el("button", "Buy now");
+    let drag = |from, to| Action::Drag { from, to };
+    let (id, px) = (Target::Element, |x| Target::Pixel(Point::new(x, 200)));
+    assert_eq!(fresh(&drag(id(5), id(5)), &page), RiskClass::Pay);
+    assert_eq!(fresh(&drag(px(300), px(302)), &page), RiskClass::Pay);
+    // Nothing to read there: the step says what it is for.
+    page.element = None;
+    page.intent = "Paying for the order".into();
+    assert_eq!(fresh(&drag(px(300), px(302)), &page), RiskClass::Pay);
+    assert_eq!(fresh(&drag(px(300), px(700)), &page), RiskClass::Safe);
+    // A file dropped on a program starts it.
+    let mut folder = Context::new("explorer.exe", "Downloads - File Explorer");
+    folder.element = el("listitem", "setup.exe");
+    assert_eq!(fresh(&drag(px(300), px(700)), &folder), RiskClass::Run);
+    folder.element = el("listitem", "Invoices");
+    assert_eq!(fresh(&drag(px(300), px(700)), &folder), RiskClass::Safe);
 }
