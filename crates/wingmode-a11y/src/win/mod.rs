@@ -99,6 +99,12 @@ fn bool_prop(e: &IUIAutomationElement, id: UIA_PROPERTY_ID) -> bool {
         .unwrap_or(false)
 }
 
+/// How many parents a hit test climbs from the label or icon under the pointer to the control
+/// that would take the click.
+const MAX_CLIMB: usize = 5;
+/// Longest a single live question (what is under the pointer, what has the keyboard) may take.
+const PROBE_BUDGET_MS: u32 = 400;
+
 /// Snapshots the foreground window through UI Automation. Create it on the thread that uses it
 /// (COM objects are not sent across threads).
 pub struct UiaTree {
@@ -154,6 +160,50 @@ impl UiTree for UiaTree {
         // SAFETY: read-only query.
         let hwnd = unsafe { GetForegroundWindow() };
         self.snapshot_window(hwnd.0 as isize, budget)
+    }
+
+    fn element_at(&mut self, p: Point) -> Result<Option<UiElement>> {
+        self.probe_timeout();
+        // SAFETY: read-only query; the returned object is ours to release.
+        let live = unsafe { self.auto.ElementFromPoint(POINT { x: p.x, y: p.y }) }.map_err(com)?;
+        Ok(self.describe(&live, true))
+    }
+
+    fn focused(&mut self) -> Result<Option<UiElement>> {
+        self.probe_timeout();
+        // SAFETY: read-only query; the returned object is ours to release.
+        let live = unsafe { self.auto.GetFocusedElement() }.map_err(com)?;
+        Ok(self.describe(&live, false))
+    }
+
+    fn windows(&mut self) -> Vec<WindowInfo> {
+        list_windows()
+    }
+
+    fn window_at(&mut self, p: Point) -> Option<WindowInfo> {
+        desktop::window_at(p)
+    }
+
+    fn page_in(&mut self, w: &WindowInfo) -> Option<String> {
+        self.probe_timeout();
+        // SAFETY: read-only queries on a window of another program; the condition and the
+        // elements are ours to release.
+        unsafe {
+            let root = self.auto.ElementFromHandle(HWND(w.handle as *mut _)).ok()?;
+            let document = self
+                .auto
+                .CreatePropertyCondition(
+                    UIA_ControlTypePropertyId,
+                    &VARIANT::from(UIA_DocumentControlTypeId.0),
+                )
+                .ok()?;
+            let page = root.FindFirst(TreeScope_Descendants, &document).ok()?;
+            let address = page
+                .GetCurrentPropertyValue(UIA_ValueValuePropertyId)
+                .ok()?;
+            let address = BSTR::try_from(&address).ok()?.display().to_string();
+            (!address.trim().is_empty()).then_some(address)
+        }
     }
 
     fn try_invoke(&mut self, el: &UiElement) -> Result<bool> {
@@ -292,6 +342,91 @@ impl UiTree for UiaTree {
 }
 
 impl UiaTree {
+    fn probe_timeout(&self) {
+        if let Ok(a2) = self.auto.cast::<IUIAutomation2>() {
+            // SAFETY: sets timeouts on the automation object this struct owns.
+            unsafe {
+                let _ = a2.SetTransactionTimeout(PROBE_BUDGET_MS);
+                let _ = a2.SetConnectionTimeout(PROBE_BUDGET_MS);
+            }
+        }
+    }
+
+    /// Reads one live element. With `climb`, a label or icon stands for the control it sits
+    /// in: a web button's text is its own element, and the click goes to the button.
+    fn describe(&self, live: &IUIAutomationElement, climb: bool) -> Option<UiElement> {
+        // SAFETY: reads current properties of live elements and walks to their parents.
+        unsafe {
+            if live.CurrentProcessId().ok()? as u32 == self.own_pid {
+                return None;
+            }
+            let first = self.read_live(live)?;
+            // A cell of a file list is a field that shows the file's name; the click opens the
+            // row it is in.
+            let cell = first.role == "edit" && !first.focused;
+            if !climb || (first.actionable() && !cell) {
+                return Some(first);
+            }
+            let walker = self.auto.ControlViewWalker().ok()?;
+            if cell {
+                let row = walker.GetParentElement(live).ok();
+                let row = row.and_then(|p| self.read_live(&p));
+                return Some(match row {
+                    Some(r) if matches!(r.role.as_str(), "listitem" | "dataitem") => r,
+                    _ => first,
+                });
+            }
+            let mut at = live.clone();
+            for _ in 0..MAX_CLIMB {
+                let Ok(parent) = walker.GetParentElement(&at) else {
+                    break;
+                };
+                let Some(e) = self.read_live(&parent) else {
+                    break;
+                };
+                if matches!(e.role.as_str(), "document" | "window") {
+                    break;
+                }
+                if e.actionable() {
+                    return Some(e);
+                }
+                at = parent;
+            }
+            Some(first)
+        }
+    }
+
+    /// The current properties of `live`, without an id (it belongs to no snapshot).
+    fn read_live(&self, live: &IUIAutomationElement) -> Option<UiElement> {
+        // SAFETY: reads current properties of a live COM object.
+        unsafe {
+            let r = live.CurrentBoundingRectangle().unwrap_or_default();
+            let is_password = live.CurrentIsPassword().is_ok_and(|b| b.as_bool());
+            let value = (!is_password)
+                .then(|| live.GetCurrentPropertyValue(UIA_ValueValuePropertyId).ok())
+                .flatten()
+                .and_then(|v| BSTR::try_from(&v).ok())
+                .map(|b| wingmode_core::strip_format_chars(&b.display().to_string()));
+            Some(UiElement {
+                id: 0,
+                role: role(live.CurrentControlType().ok()?).to_string(),
+                name: wingmode_core::strip_format_chars(
+                    &live
+                        .CurrentName()
+                        .map(|b| b.display().to_string())
+                        .unwrap_or_default(),
+                )
+                .trim()
+                .to_string(),
+                value,
+                bounds: Rect::new(r.left, r.top, r.right - r.left, r.bottom - r.top),
+                enabled: live.CurrentIsEnabled().map(|b| b.as_bool()).unwrap_or(true),
+                focused: live.CurrentHasKeyboardFocus().is_ok_and(|b| b.as_bool()),
+                is_password,
+            })
+        }
+    }
+
     fn live_element_matching(&self, el: &UiElement) -> Option<IUIAutomationElement> {
         let c = el.center();
         // SAFETY: verifies the live element at `c` belongs to another process and matches
