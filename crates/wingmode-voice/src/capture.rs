@@ -1,6 +1,6 @@
 //! Microphone capture: push to talk, mono f32, with a live level for the waveform.
 
-use std::sync::atomic::{AtomicU8, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -36,6 +36,7 @@ pub struct Recorder {
     buf: Arc<Mutex<Vec<f32>>>,
     level: Arc<AtomicU32>,
     state: Arc<AtomicU8>,
+    spoke: Arc<AtomicBool>,
     rate: u32,
     started: Instant,
     pub device: String,
@@ -62,11 +63,13 @@ impl Recorder {
         let buf = Arc::new(Mutex::new(Vec::with_capacity(rate as usize * 10)));
         let level = Arc::new(AtomicU32::new(0));
         let state = Arc::new(AtomicU8::new(0));
+        let spoke = Arc::new(AtomicBool::new(false));
 
         let sink = Sink {
             buf: buf.clone(),
             level: level.clone(),
             state: state.clone(),
+            spoke: spoke.clone(),
             endpoint: Mutex::new(Endpoint::new()),
             rate,
             channels,
@@ -90,6 +93,7 @@ impl Recorder {
             buf,
             level,
             state,
+            spoke,
             rate,
             started: Instant::now(),
             device: name,
@@ -107,6 +111,19 @@ impl Recorder {
             1 => State::Ended,
             2 => State::Nothing,
             _ => State::Listening,
+        }
+    }
+
+    /// Whether real speech has been heard yet (not just a click or the room).
+    pub fn heard(&self) -> bool {
+        self.spoke.load(Ordering::Relaxed)
+    }
+
+    /// The audio so far, without stopping: for a live transcript while the person talks.
+    pub fn snapshot(&self) -> Recording {
+        Recording {
+            rate: self.rate,
+            samples: self.buf.lock().unwrap_or_else(|p| p.into_inner()).clone(),
         }
     }
 
@@ -130,6 +147,7 @@ struct Sink {
     buf: Arc<Mutex<Vec<f32>>>,
     level: Arc<AtomicU32>,
     state: Arc<AtomicU8>,
+    spoke: Arc<AtomicBool>,
     endpoint: Mutex<Endpoint>,
     rate: u32,
     channels: usize,
@@ -168,6 +186,9 @@ impl Sink {
                 State::Ended => 1,
                 State::Nothing => 2,
             };
+            if ep.heard() {
+                self.spoke.store(true, Ordering::Relaxed);
+            }
             if self.state.load(Ordering::Relaxed) == 0 {
                 self.state.store(s, Ordering::Relaxed);
             }
@@ -200,6 +221,7 @@ mod tests {
             buf: Arc::new(Mutex::new(Vec::new())),
             level: Arc::new(AtomicU32::new(0)),
             state: Arc::new(AtomicU8::new(0)),
+            spoke: Arc::default(),
             endpoint: Mutex::new(Endpoint::new()),
             rate: 16_000,
             channels: 2,
@@ -216,6 +238,7 @@ mod tests {
             buf: Arc::new(Mutex::new(Vec::new())),
             level: Arc::new(AtomicU32::new(0)),
             state: Arc::new(AtomicU8::new(0)),
+            spoke: Arc::default(),
             endpoint: Mutex::new(Endpoint::new()),
             rate: 16_000,
             channels: 1,
