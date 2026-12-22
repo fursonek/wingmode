@@ -133,6 +133,7 @@ impl<T: UiTree, I: Injector, O: Operator> Cockpit<'_, T, I, O> {
             page: self.page_behind(&w),
             app: w.app,
             title: w.title,
+            console: w.console,
             handle,
         })
     }

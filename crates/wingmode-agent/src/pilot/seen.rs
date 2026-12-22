@@ -165,6 +165,7 @@ impl Seen {
         budget: Duration,
     ) -> Context {
         let mut ctx = Context::new(place.app.clone(), place.title.clone());
+        ctx.console = place.console;
         ctx.intent = waypoint.to_string();
         let browser = BROWSERS.contains(&ctx.app.as_str());
         let boxes = ctx.takes_commands();
@@ -291,6 +292,8 @@ fn cells(snap: &UiSnapshot, row: &UiElement) -> String {
 pub(super) struct Place {
     pub app: String,
     pub title: String,
+    /// A console window, whatever program runs in it.
+    pub console: bool,
     /// Another window than the one in front, so the snapshot says nothing about it.
     pub behind: bool,
     /// The address of the page in it, when it is a browser's window behind the front one.
@@ -305,6 +308,7 @@ impl Place {
         front.map_or_else(Self::default, |f| Self {
             app: f.app.to_lowercase(),
             title: f.title.clone(),
+            console: f.console,
             ..Self::default()
         })
     }

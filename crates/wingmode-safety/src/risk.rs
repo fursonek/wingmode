@@ -218,7 +218,7 @@ fn judge(a: &Action, ctx: &Context) -> Assessment {
             }
             r
         }
-        Action::Click { button, .. } if *button != MouseButton::Left && ctx.app_in(TERMINALS) => {
+        Action::Click { button, .. } if *button != MouseButton::Left && ctx.is_terminal() => {
             commands::paste_in_terminal()
         }
         // A right click opens a menu; choosing from it is its own click.

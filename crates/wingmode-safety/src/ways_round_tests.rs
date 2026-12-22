@@ -271,3 +271,13 @@ fn open_asks_however_the_program_was_selected() {
     above.element = el("button", "Open");
     assert_eq!(fresh(&left, &above), RiskClass::Run);
 }
+
+#[test]
+fn a_console_window_is_a_terminal_whatever_runs_in_it() {
+    let mut python = Context::new("python.exe", "Python 3.13");
+    python.console = true;
+    let line = types("import os; os.remove('a')\n");
+    assert_eq!(fresh(&line, &python), RiskClass::Run);
+    assert_eq!(fresh(&click(MouseButton::Right), &python), RiskClass::Run);
+    assert_eq!(fresh(&types("import os"), &python), RiskClass::Safe);
+}

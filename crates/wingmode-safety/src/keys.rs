@@ -246,7 +246,7 @@ fn tabs_onto_a_button(text: &str, ctx: &Context) -> bool {
         false => {
             ctx.app_in(EDITORS)
                 || ctx.app_in(SPREADSHEETS)
-                || ctx.app_in(TERMINALS)
+                || ctx.is_terminal()
                 || ctx.focused.as_ref().is_some_and(|e| e.role == "document")
         }
     };

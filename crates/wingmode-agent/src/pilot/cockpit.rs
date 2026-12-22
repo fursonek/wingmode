@@ -5,7 +5,6 @@ use std::time::Duration;
 use wingmode_core::{
     Action, Error, Injector, Motion, Result, RiskClass, TaskOp, UiTree, Usage, app_name,
 };
-use wingmode_safety::lists::TERMINALS;
 use wingmode_safety::{Decision, Gate, Permit, Policy};
 
 use super::guard::Guard;
@@ -465,9 +464,7 @@ impl<'a, T: UiTree, I: Injector, O: Operator> Cockpit<'a, T, I, O> {
             return self.skip(a, &why);
         }
         // A terminal takes a paste of several lines as several commands, or asks first.
-        let paste = !front
-            .as_ref()
-            .is_some_and(|f| TERMINALS.contains(&f.app.as_str()));
+        let paste = !ctx.is_terminal();
         let window = landing.points.last().and_then(|p| self.tree.window_at(*p));
         let aim = Aim {
             a,

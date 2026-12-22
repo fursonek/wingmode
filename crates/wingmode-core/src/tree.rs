@@ -327,6 +327,8 @@ pub struct WindowInfo {
     pub minor: bool,
     /// What is behind it may show through, so it does not cover a private window.
     pub see_through: bool,
+    /// A console window, whatever program runs in it.
+    pub console: bool,
     /// The rules keep Wingmode out of it.
     pub private: bool,
     /// The platform's own number for it.

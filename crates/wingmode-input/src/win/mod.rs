@@ -21,9 +21,9 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VK_SHIFT, VK_SPACE, VK_TAB, VK_UP, VkKeyScanW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetCursorPos, GetSystemMetrics, GetWindowTextW, IsIconic, IsWindowVisible,
-    SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SW_RESTORE,
-    SetForegroundWindow, ShowWindow,
+    EnumWindows, GetClassNameW, GetCursorPos, GetSystemMetrics, GetWindowTextW, IsIconic,
+    IsWindowVisible, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
+    SW_RESTORE, SetForegroundWindow, ShowWindow,
 };
 use windows::core::BOOL;
 use wingmode_core::{
@@ -541,10 +541,13 @@ pub fn foreground() -> Option<wingmode_core::Foreground> {
         let title = wingmode_core::strip_format_chars(&title).trim().to_string();
         let mut pid = 0u32;
         GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        let mut class = [0u16; 64];
+        let n = GetClassNameW(hwnd, &mut class).max(0) as usize;
         Some(wingmode_core::Foreground {
             app: process_name(pid),
             title,
             elevated: runs_above_us(pid),
+            console: String::from_utf16_lossy(&class[..n]) == "ConsoleWindowClass",
         })
     }
 }

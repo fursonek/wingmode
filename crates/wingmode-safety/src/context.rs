@@ -93,6 +93,8 @@ pub struct Context {
     /// Foreground executable, lowercase (`outlook.exe`). Empty when unknown.
     pub app: String,
     pub title: String,
+    /// A console window, whatever program runs in it.
+    pub console: bool,
     /// What the action lands on: the element it names, or what is under its point.
     pub element: Option<Element>,
     /// What has the keyboard, for keys and for typing without a target.
@@ -133,6 +135,11 @@ impl Context {
 
     pub(crate) fn app_in(&self, list: &[&str]) -> bool {
         list.contains(&self.app.as_str())
+    }
+
+    /// A window where Enter runs what stands on the line.
+    pub fn is_terminal(&self) -> bool {
+        self.console || self.app_in(TERMINALS)
     }
 
     /// The page's host, without `www.`.

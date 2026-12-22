@@ -170,6 +170,7 @@ fn describe(hwnd: HWND, pid: u32, front: HWND) -> WindowInfo {
     );
     WindowInfo {
         app: app_of(pid),
+        console: class == "ConsoleWindowClass",
         minor: owned || shell || title.is_empty() || style.contains(WS_EX_TOOLWINDOW),
         see_through: style.0 & (WS_EX_LAYERED.0 | WS_EX_TRANSPARENT.0) != 0,
         title,

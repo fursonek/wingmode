@@ -60,7 +60,7 @@ impl Context {
 /// Whether the keyboard is in a terminal: the app itself, or a terminal pane in an editor or on
 /// a page.
 pub(crate) fn in_terminal(ctx: &Context, e: Option<&Element>) -> bool {
-    ctx.app_in(TERMINALS)
+    ctx.is_terminal()
         || ((ctx.app_in(EDITORS) || ctx.app_in(BROWSERS))
             && e.is_some_and(|e| {
                 matches!(e.kind(), Kind::Field | Kind::Label)

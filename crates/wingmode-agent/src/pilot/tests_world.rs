@@ -73,7 +73,7 @@ impl Desk {
         let front = Foreground {
             app: app.into(),
             title: title.into(),
-            elevated: false,
+            ..Foreground::default()
         };
         Self(Rc::new(RefCell::new(World {
             snap: UiSnapshot {
@@ -510,7 +510,7 @@ async fn opening_an_app_and_typing_into_it_takes_one_reply() {
             Foreground {
                 app: "notepad.exe".into(),
                 title: "Untitled - Notepad".into(),
-                elevated: false,
+                ..Foreground::default()
             },
         )];
     });

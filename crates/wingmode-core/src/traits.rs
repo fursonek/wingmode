@@ -61,6 +61,8 @@ pub struct Foreground {
     pub title: String,
     /// The app runs as administrator and Wingmode does not, so the system drops its input.
     pub elevated: bool,
+    /// A console window, whatever program runs in it: Enter there runs a line.
+    pub console: bool,
 }
 
 /// Mouse and keyboard injection. Coordinates are physical pixels on the virtual desktop.

@@ -80,7 +80,7 @@ async fn a_private_window_in_front_shows_nothing_and_takes_nothing() {
         w.front = Foreground {
             app: "signal.exe".into(),
             title: "Alice".into(),
-            elevated: false,
+            ..Foreground::default()
         };
         w.snap.app = "signal.exe".into();
         w.snap.title = "Alice".into();
