@@ -421,12 +421,18 @@ impl<'a, T: UiTree, I: Injector, O: Operator> Cockpit<'a, T, I, O> {
                     return self.no();
                 };
                 // The person said yes to what was on screen then. Make sure it still is.
+                let (front, had_focus) = (front.as_ref(), had_focus.as_ref());
+                let page = ctx.page.as_deref().filter(|_| !place.behind);
                 if !leaves
                     && let Err(why) = self
-                        .still_there(a, front.as_ref(), had_focus.as_ref(), &mut landing, seen)
+                        .still_there(a, front, had_focus, &mut landing, seen, page)
                         .and_then(|()| self.same_window(&place, &landing))
                 {
                     return self.skip(a, &why);
+                }
+                // They may have changed their mind in the meantime.
+                if self.op.stop_requested() {
+                    return self.stopped();
                 }
                 self.history.push(format!("{a}  # the person approved"));
                 self.gate.approve(req, yes)

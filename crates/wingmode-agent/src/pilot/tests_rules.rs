@@ -401,3 +401,33 @@ async fn what_comes_up_under_the_pointer_is_not_pressed() {
     let (pressed, why) = click("Details", el("text", "Details"), true).await;
     assert!(pressed, "{why:?}");
 }
+
+#[tokio::test]
+async fn a_yes_is_for_the_window_and_the_page_it_was_asked_about() {
+    let compose = |change: fn(&mut World)| async move {
+        let desk = Desk::new("chrome.exe", "Inbox (3) - Google Chrome").with(|w| {
+            w.front.handle = 1;
+            w.snap.elements = vec![
+                page("https://mail.google.com/mail/u/0/"),
+                el("button", "Send"),
+            ];
+            w.under = Some(el("button", "Send"));
+        });
+        let mut who = Person::new(true);
+        let later = desk.clone();
+        who.on_ask = Some(Box::new(move || later.change(change)));
+        let model = Model::says(&["click @140,110", "done"]);
+        flight(&desk, &model, &mut who, &opts()).await;
+        assert_eq!(who.asked.len(), 1);
+        desk.log().contains(&"click".to_string())
+    };
+    assert!(compose(|_| {}).await);
+    assert!(compose(|w| w.front.title = "Inbox (4) - Google Chrome".into()).await);
+    assert!(compose(|w| w.front.title = "New message - Google Chrome".into()).await);
+    let elsewhere = |w: &mut World| {
+        w.front.title = "Shop - Google Chrome".into();
+        w.snap.elements[0] = page("https://shop.example/");
+    };
+    assert!(!compose(elsewhere).await);
+    assert!(!compose(|w| w.front.handle = 2).await);
+}

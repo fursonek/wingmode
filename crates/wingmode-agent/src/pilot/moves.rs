@@ -79,11 +79,16 @@ impl<T: UiTree, I: Injector, O: Operator> Cockpit<'_, T, I, O> {
         had_focus: Option<&UiElement>,
         landing: &mut Landing,
         seen: &Seen,
+        page: Option<&str>,
     ) -> std::result::Result<(), String> {
         if let Some(before) = before {
             for attempt in 0..8 {
                 let now = self.input.foreground();
-                if now.as_ref().is_some_and(|n| n.app == before.app) {
+                if let Some(n) = &now
+                    && n.app == before.app
+                    && n.handle == before.handle
+                {
+                    self.shows_the_same(before, n, page)?;
                     break;
                 }
                 if attempt == 7 {
@@ -137,6 +142,29 @@ impl<T: UiTree, I: Injector, O: Operator> Cockpit<'_, T, I, O> {
             };
         }
         Ok(())
+    }
+
+    /// Whether a window still shows the chat, the document or the page it did, by its title: a
+    /// yes to "Send" was for that one.
+    fn shows_the_same(
+        &mut self,
+        then: &Foreground,
+        now: &Foreground,
+        page: Option<&str>,
+    ) -> std::result::Result<(), String> {
+        // Titles count unread messages and mark what is not saved.
+        let words = |t: &str| t.chars().filter(|c| c.is_alphabetic()).collect::<String>();
+        if words(&then.title) == words(&now.title) {
+            return Ok(());
+        }
+        let place = |url: &str| url.split(['?', '#']).next().map(str::to_string);
+        if let Some(page) = page
+            && let Ok(fresh) = self.tree.snapshot(self.opts.tree_budget)
+            && fresh.page_url().and_then(place) == place(page)
+        {
+            return Ok(());
+        }
+        Err("the window shows something else since the approval was asked for".into())
     }
 
     /// Reads a field back after typing into it by key presses. Returns what it shows when that

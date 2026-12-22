@@ -548,6 +548,7 @@ pub fn foreground() -> Option<wingmode_core::Foreground> {
             title,
             elevated: runs_above_us(pid),
             console: String::from_utf16_lossy(&class[..n]) == "ConsoleWindowClass",
+            handle: hwnd.0 as isize,
         })
     }
 }

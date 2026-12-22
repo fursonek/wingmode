@@ -63,6 +63,9 @@ pub struct Foreground {
     pub elevated: bool,
     /// A console window, whatever program runs in it: Enter there runs a line.
     pub console: bool,
+    /// The platform's own number for the window.
+    #[serde(skip)]
+    pub handle: isize,
 }
 
 /// Mouse and keyboard injection. Coordinates are physical pixels on the virtual desktop.
