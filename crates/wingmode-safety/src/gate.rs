@@ -1,12 +1,15 @@
 //! The gate, the permit and the hold.
 
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
-use wingmode_core::{Action, RiskClass};
+use wingmode_core::{Action, Key, Modifier, MouseButton, RiskClass, Target};
 use wingmode_input::PhysicalPress;
 
-use crate::risk::{Assessment, Context, classify};
+use crate::commands::{UNSEEN, is_program};
+use crate::lists::FILE_MANAGERS;
+use crate::policy::Policy;
+use crate::risk::{Assessment, Context, Element, Kind, classify};
 
 fn key_of(a: &Action) -> u64 {
     let mut h = DefaultHasher::new();
@@ -21,6 +24,7 @@ pub struct Permit {
     key: u64,
     class: RiskClass,
     approved: bool,
+    secret: bool,
 }
 
 impl Permit {
@@ -36,16 +40,26 @@ impl Permit {
     pub fn approved(&self) -> bool {
         self.approved
     }
+
+    /// Whether the action types a password or a code, which is neither shown nor written down.
+    pub fn secret(&self) -> bool {
+        self.secret
+    }
 }
 
 /// A hold: the question for the review card. Only [`Gate::approve`] turns it into a permit.
 #[derive(Debug, Clone)]
 pub struct ReviewRequest {
     pub class: RiskClass,
-    /// One question, in the brand's form.
+    /// One question, in the brand's form. It may be the model's own.
     pub question: String,
+    /// What a yes lets happen, whatever the question says: `Clicks “Send”`. A model that read a
+    /// hostile page may ask about one thing and do another.
+    pub deed: String,
     /// Why the rules held, for the card's readout and the flight log.
     pub why: String,
+    /// The action types a password or a code, which is neither shown nor written down.
+    pub secret: bool,
     pub action: Action,
     /// Shown when the card went up; an approval must come later.
     pub shown: Instant,
@@ -80,27 +94,84 @@ pub enum Decision {
     Refuse(String),
 }
 
-/// Classifies each action and issues permits. One per flight: it remembers a `hold` line the
-/// planner declared and what was typed into the Run dialog.
+/// Classifies each action and issues permits. One per flight, or per visit of another program:
+/// it remembers a `hold` line the planner declared, what was typed where, and which file was
+/// picked.
 #[derive(Debug, Default)]
 pub struct Gate {
     declared: Option<(RiskClass, String)>,
-    /// (window title, text) of the last `type` action.
-    typed: Option<(String, String)>,
+    typed: Option<Typed>,
+    /// (window title, name) of the program picked last in a file manager.
+    picked: Option<(String, String)>,
+    policy: Policy,
 }
 
-fn question(class: RiskClass, ctx: &Context, a: &Action, typed: Option<&str>) -> String {
+/// The line that is being typed, and into which window.
+#[derive(Debug)]
+struct Typed {
+    title: String,
+    text: String,
+    at: Instant,
+}
+
+/// How long text counts for the next window too: Start and the Run dialog take a moment to come
+/// up, and text sent on its way before that arrives in them.
+const LATE: Duration = Duration::from_secs(3);
+/// The longest line kept.
+const MAX_LINE: usize = 4000;
+/// The most of a command, or of a tool's arguments, that fits on the card.
+const SHOWN: usize = 90;
+
+/// The start of `text`, and how much of it the card leaves out.
+fn shown(text: &str) -> (String, String) {
+    let all = text.chars().count();
+    if all <= SHOWN {
+        return (text.to_string(), String::new());
+    }
+    let some = text.chars().take(SHOWN).collect();
+    (some, format!("… and {} more characters", all - SHOWN))
+}
+
+/// `Run "cmd /c dir"?`, with `…` for what nobody saw typed.
+fn command_question(line: &str) -> String {
+    let line = line.replace(UNSEEN, "…");
+    let line = line.split_whitespace().collect::<Vec<_>>().join(" ");
+    if line.trim_matches(['…', ' ']).is_empty() {
+        return "Run a command Wingmode did not see?".into();
+    }
+    match shown(&line) {
+        (all, rest) if rest.is_empty() => format!("Run \"{all}\"?"),
+        (some, rest) => format!("Run \"{some}\"{rest}?"),
+    }
+}
+
+/// `Run files.write with {"path":"C:/a.txt"}?`
+fn tool_question(a: &Action) -> String {
+    let Action::Tool { name, args } = a else {
+        return format!("Run `{a}`?");
+    };
+    if args == "{}" {
+        return format!("Run {name}?");
+    }
+    let (some, rest) = shown(args);
+    format!("Run {name} with {some}{rest}?")
+}
+
+fn question(class: RiskClass, ctx: &Context, a: &Action) -> String {
     let app = ctx.app_name();
+    let pastes = match a {
+        Action::Key(c) => matches!(c.key, Key::Char('v') | Key::Insert),
+        Action::Click { button, .. } => *button != MouseButton::Left,
+        _ => false,
+    };
     match class {
         RiskClass::Send => format!("Send from {app}?"),
         RiskClass::Delete => format!("Delete for good in {app}?"),
         RiskClass::Pay => format!("Pay in {app}?"),
         RiskClass::Secret => format!("Type into a password field in {app}?"),
-        RiskClass::Run => match typed {
-            Some(t) if !t.is_empty() => format!("Run \"{t}\"?"),
-            _ => format!("Run this in {app}?"),
-        },
-        RiskClass::Safe => format!("Go ahead with `{a}`?"),
+        RiskClass::Run if pastes => format!("Paste into {app}?"),
+        RiskClass::Run => format!("Run this in {app}?"),
+        RiskClass::Safe => format!("Go ahead in {app}?"),
     }
 }
 
@@ -109,9 +180,112 @@ impl Gate {
         Self::default()
     }
 
+    /// A gate that also follows the person's own rules.
+    pub fn with_policy(policy: Policy) -> Self {
+        Self {
+            policy,
+            ..Self::default()
+        }
+    }
+
+    /// Takes over rules the person changed.
+    pub fn set_policy(&mut self, policy: Policy) {
+        self.policy = policy;
+    }
+
+    /// The person had the controls: what stands where is no longer known.
+    pub fn forget(&mut self) {
+        self.declared = None;
+        self.typed = None;
+        self.picked = None;
+    }
+
     /// The planner's `hold` line: the next input action holds with at least `class`.
     pub fn declare(&mut self, class: RiskClass, question: impl Into<String>) {
         self.declared = Some((class, question.into()));
+    }
+
+    /// The line that stands where `a` acts, as far as it was seen typed, with what `a` types.
+    fn line(&self, a: &Action, ctx: &Context) -> Option<String> {
+        let here = self.typed.as_ref().filter(|t| t.title == ctx.title);
+        let Action::Type { target, text } = a else {
+            let late = || self.typed.as_ref().filter(|t| t.at.elapsed() < LATE);
+            return match (here, late()) {
+                (Some(t), _) => Some(t.text.clone()),
+                (None, Some(t)) => Some(format!("{UNSEEN}{}", t.text)),
+                (None, None) => None,
+            };
+        };
+        let field = ctx.element.as_ref().map(|e| e.role.as_str());
+        let mut line = match (target, field) {
+            (None, _) => here.map(|t| t.text.clone()).unwrap_or_default(),
+            // Typing into a named field fills it anew.
+            (Some(Target::Element(_)), Some("edit" | "combobox")) => String::new(),
+            _ => UNSEEN.to_string(),
+        };
+        line.push_str(text.trim_end_matches(['\n', '\r']));
+        if let Some((cut, _)) = line.char_indices().rev().nth(MAX_LINE) {
+            line.replace_range(..=cut, "");
+            line.insert(0, UNSEEN);
+        }
+        Some(line)
+    }
+
+    /// Keeps up with what `a` does to the line that is being typed.
+    fn follow(&mut self, a: &Action, ctx: &Context) {
+        match a {
+            Action::Type { text, .. } => {
+                // A line break sent the line off.
+                let rest = match text.rsplit_once(['\n', '\r']) {
+                    Some((_, rest)) => rest.to_string(),
+                    None => ctx.typed_here.clone().unwrap_or_default(),
+                };
+                self.typed = (!rest.is_empty()).then(|| Typed {
+                    title: ctx.title.clone(),
+                    text: rest,
+                    at: Instant::now(),
+                });
+            }
+            // Select all, then type: what follows replaces everything.
+            Action::Key(c) if c.key == Key::Char('a') && c.mods == [Modifier::Ctrl] => {
+                self.typed = None;
+            }
+            Action::Key(c) if matches!(c.key, Key::Enter | Key::Esc) => {
+                self.typed = None;
+                self.picked = None;
+            }
+            // ... as does Space on a button.
+            Action::Key(c)
+                if c.key == Key::Space
+                    && ctx.focused.as_ref().is_some_and(|e| e.kind() == Kind::Acts) =>
+            {
+                self.typed = None;
+            }
+            // Any other key may move the caret or change the text: remember that it did, so
+            // "power", End, "shell" is not taken for "shell".
+            Action::Key(_) => {
+                let mut text = ctx.typed_here.clone().unwrap_or_default();
+                text.push(UNSEEN);
+                self.typed = Some(Typed {
+                    title: ctx.title.clone(),
+                    text,
+                    at: Instant::now(),
+                });
+            }
+            Action::Click { .. } => {
+                self.typed = None;
+                self.picked = ctx
+                    .element
+                    .as_ref()
+                    .filter(|e| ctx.app_in(FILE_MANAGERS) && is_program(e, ctx))
+                    .map(|e| (ctx.title.clone(), file_name(e)));
+            }
+            Action::Focus(_) | Action::Open(_) => {
+                self.typed = None;
+                self.picked = None;
+            }
+            _ => {}
+        }
     }
 
     /// Decides one action. Non-input actions always go.
@@ -122,84 +296,104 @@ impl Gate {
                 key,
                 class: RiskClass::Safe,
                 approved: false,
+                secret: false,
             });
         }
         let mut ctx = ctx.clone();
-        let typed_here = self
-            .typed
+        ctx.typed_here = self.line(a, &ctx);
+        ctx.picked = self
+            .picked
             .as_ref()
             .filter(|(title, _)| *title == ctx.title)
-            .map(|(_, t)| t.clone());
-        if ctx.typed_here.is_none() {
-            ctx.typed_here = typed_here.clone();
-        }
-        let run_text = match a {
-            Action::Type { text, .. } => {
-                let chunk = text.trim_end_matches(['\n', '\r']);
-                match &typed_here {
-                    Some(prev) => Some(format!("{prev}{chunk}")),
-                    None => Some(chunk.to_string()),
-                }
-            }
-            _ => typed_here.clone(),
+            .map(|(_, name)| name.clone());
+        let Assessment {
+            class,
+            why,
+            refuse,
+            secret,
+            command,
+        } = classify(a, &ctx);
+        let barred = match a {
+            Action::Focus(q) => self.policy.refuses_focus(q),
+            Action::Open(q) => self.policy.refuses_open(q),
+            _ => self.policy.refuses(&ctx),
         };
-        if let Action::Type { .. } = a
-            && let Some(combined) = &run_text
-        {
-            ctx.typed_here = Some(combined.clone());
-        }
-        let Assessment { class, why, refuse } = classify(a, &ctx);
         let declared = self.declared.take();
-        match a {
-            Action::Type { text, .. } => {
-                let chunk = text.trim_end_matches(['\n', '\r']);
-                let next = match self.typed.take() {
-                    Some((title, mut prev)) if title == ctx.title => {
-                        prev.push_str(chunk);
-                        if prev.chars().count() > 512 {
-                            prev = prev
-                                .chars()
-                                .rev()
-                                .take(512)
-                                .collect::<String>()
-                                .chars()
-                                .rev()
-                                .collect();
-                        }
-                        prev
-                    }
-                    _ => chunk.to_string(),
-                };
-                self.typed = Some((ctx.title.clone(), next));
-            }
-            Action::Key(_) | Action::Click { .. } | Action::Focus(_) => self.typed = None,
-            _ => {}
-        }
+        self.follow(a, &ctx);
         if refuse {
             return Decision::Refuse(why);
         }
-        let (class, question, why) = match declared {
-            Some((d, q)) => {
-                let why = if why.is_empty() {
-                    "Wingmode asked before this step".to_string()
-                } else {
-                    why
-                };
-                (d.max(class), q, why)
-            }
-            None if class == RiskClass::Safe => {
+        if let Some(why) = barred {
+            return Decision::Refuse(why);
+        }
+        if class == RiskClass::Safe && declared.is_none() && !self.policy.ask_always {
+            return Decision::Go(Permit {
+                key,
+                class,
+                approved: false,
+                secret,
+            });
+        }
+        // The model may ask in its own words, but not about a command, which is shown as it is,
+        // nor about a password, which its words might give away.
+        let clicks = matches!(a, Action::Click { .. });
+        let own = command.is_some() || secret || (class == RiskClass::Run && !clicks);
+        let why = match &declared {
+            _ if !why.is_empty() => why,
+            Some(_) => "Wingmode asked before this step".to_string(),
+            None => "you asked to approve every step".to_string(),
+        };
+        let top = declared.as_ref().map_or(class, |(d, _)| class.max(*d));
+        let question = match (declared, &command) {
+            (Some((_, asked)), _) if !own => asked,
+            (_, Some(line)) if !secret => command_question(line),
+            _ => question(class, &ctx, a),
+        };
+        Decision::Hold(ReviewRequest {
+            class: top,
+            question,
+            deed: a.deed(ctx.element.as_ref().map(|e| e.name.as_str()), secret),
+            why,
+            secret,
+            action: a.clone(),
+            shown: Instant::now(),
+            key,
+        })
+    }
+
+    /// Decides a call to a tool of another program. Wingmode cannot tell what it does, so it
+    /// asks each time, unless the person said this tool may run on its own.
+    pub fn authorize_tool(&mut self, a: &Action, trusted: bool) -> Decision {
+        let key = key_of(a);
+        let declared = self.declared.take();
+        let class = if trusted {
+            RiskClass::Safe
+        } else {
+            RiskClass::Run
+        };
+        let (class, why) = match declared {
+            // The question is the call itself, never the model's words for it.
+            Some((d, _)) => (d.max(class), "Wingmode asked before this step"),
+            None if !trusted => (
+                class,
+                "a tool of another program, which can do anything that program can",
+            ),
+            None if self.policy.ask_always => (class, "you asked to approve every step"),
+            None => {
                 return Decision::Go(Permit {
                     key,
                     class,
                     approved: false,
+                    secret: false,
                 });
             }
-            None => (class, question(class, &ctx, a, run_text.as_deref()), why),
         };
         Decision::Hold(ReviewRequest {
             class,
-            question,
-            why,
+            question: tool_question(a),
+            deed: a.deed(None, false),
+            why: why.into(),
+            secret: false,
             action: a.clone(),
             shown: Instant::now(),
             key,
@@ -212,109 +406,19 @@ impl Gate {
             key: req.key,
             class: req.class,
             approved: true,
+            secret: req.secret,
         }
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use wingmode_core::{Chord, Key, Modifier};
-
-    fn enter() -> Action {
-        Action::Key(Chord::new(vec![], Key::Enter))
-    }
-
-    #[test]
-    fn safe_actions_go_and_permits_cover_one_action() {
-        let mut g = Gate::new();
-        let ctx = Context::new("notepad.exe", "Untitled - Notepad");
-        let a = Action::Type {
-            target: None,
-            text: "hello".into(),
-        };
-        let Decision::Go(p) = g.authorize(&a, &ctx) else {
-            panic!("typing in Notepad should go")
-        };
-        assert!(p.covers(&a));
-        assert!(!p.covers(&enter()));
-        assert!(!p.approved());
-    }
-
-    #[test]
-    fn holds_need_a_physical_press_after_the_card() {
-        let mut g = Gate::new();
-        let ctx = Context::new("slack.exe", "general - Slack");
-        let Decision::Hold(mut req) = g.authorize(&enter(), &ctx) else {
-            panic!("Enter in Slack should hold")
-        };
-        assert_eq!(req.class, RiskClass::Send);
-        assert_eq!(req.question, "Send from Slack?");
-        let early = PhysicalPress::simulated();
-        std::thread::sleep(std::time::Duration::from_millis(2));
-        req.mark_shown();
-        assert!(PhysicalApproval::from_press(early, &req).is_none());
-        let ok = PhysicalApproval::from_press(PhysicalPress::simulated(), &req).unwrap();
-        let a = req.action.clone();
-        let p = g.approve(req, ok);
-        assert!(p.covers(&a) && p.approved());
-        assert_eq!(p.class(), RiskClass::Send);
-    }
-
-    #[test]
-    fn a_declared_hold_raises_but_never_lowers() {
-        let mut g = Gate::new();
-        let ctx = Context::new("explorer.exe", "Downloads");
-        g.declare(RiskClass::Send, "Delete 1 file for good?");
-        let del = Action::Key(Chord::new(vec![Modifier::Shift], Key::Delete));
-        let Decision::Hold(req) = g.authorize(&del, &ctx) else {
-            panic!()
-        };
-        assert_eq!(req.class, RiskClass::Delete);
-        assert_eq!(req.question, "Delete 1 file for good?");
-        // The declaration covered that action only.
-        let notepad = Context::new("notepad.exe", "x - Notepad");
-        assert!(matches!(g.authorize(&enter(), &notepad), Decision::Go(_)));
-        // A declared hold on a safe action still asks.
-        g.declare(RiskClass::Safe, "Close without saving?");
-        assert!(matches!(g.authorize(&enter(), &notepad), Decision::Hold(_)));
-    }
-
-    #[test]
-    fn the_run_dialog_remembers_what_was_typed() {
-        let mut g = Gate::new();
-        let run = Context::new("explorer.exe", "Run");
-        let typed = |t: &str| Action::Type {
-            target: None,
-            text: t.into(),
-        };
-        assert!(matches!(
-            g.authorize(&typed("notepad"), &run),
-            Decision::Go(_)
-        ));
-        assert!(matches!(g.authorize(&enter(), &run), Decision::Go(_)));
-        assert!(matches!(g.authorize(&typed("cmd"), &run), Decision::Go(_)));
-        let Decision::Hold(req) = g.authorize(&enter(), &run) else {
-            panic!("Enter after typing cmd should hold")
-        };
-        assert_eq!(req.question, "Run \"cmd\"?");
-        // Split typing must not bypass the Run dialog check.
-        assert!(matches!(g.authorize(&typed("cm"), &run), Decision::Go(_)));
-        assert!(matches!(g.authorize(&typed("d"), &run), Decision::Go(_)));
-        let Decision::Hold(req) = g.authorize(&enter(), &run) else {
-            panic!("Enter after split-typed cmd should hold")
-        };
-        assert_eq!(req.question, "Run \"cmd\"?");
-    }
-
-    #[test]
-    fn denied_apps_are_refused() {
-        let mut g = Gate::new();
-        let ctx = Context::new("keepassxc.exe", "Passwords.kdbx - KeePassXC");
-        assert!(matches!(g.authorize(&enter(), &ctx), Decision::Refuse(_)));
-        assert!(matches!(
-            g.authorize(&Action::Wait { ms: 5 }, &ctx),
-            Decision::Go(_)
-        ));
+/// A file as its list shows it: the row's own name, or the text of its first cell.
+fn file_name(e: &Element) -> String {
+    match &e.value {
+        Some(v) if e.role == "edit" => v.clone(),
+        _ => e.name.clone(),
     }
 }
+
+#[cfg(test)]
+#[path = "gate_tests.rs"]
+mod tests;
