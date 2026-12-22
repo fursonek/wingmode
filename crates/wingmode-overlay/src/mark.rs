@@ -132,15 +132,15 @@ pub fn app_icon(size: u32) -> Pixmap {
             None,
         );
     }
-    // The SVG places the 100-unit mark at 48,48 scaled by 1.6 on a 256 tile.
-    draw_mark(
-        &mut pm,
-        s * 48.0 / 256.0,
-        s * 48.0 / 256.0,
-        s * 160.0 / 256.0,
-        night::INK,
-        night::VOLT,
-    );
+    // The SVG gives the mark 160 of 256 units. In a title bar or a tray that is ten pixels
+    // or so, too few for two darts, so small icons fill more of the tile.
+    let side = s * match size {
+        0..=24 => 0.84,
+        25..=40 => 0.75,
+        _ => 160.0 / 256.0,
+    };
+    let edge = (s - side) / 2.0;
+    draw_mark(&mut pm, edge, edge, side, night::INK, night::VOLT);
     pm
 }
 
