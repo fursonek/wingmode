@@ -63,12 +63,21 @@ pub fn mask_rects<'a>(
     let oy = frame.monitor.bounds.y;
     let fw = frame.width as i32;
     let fh = frame.height as i32;
+    // The overview of all monitors is captured smaller than the desktop it shows.
+    let scale = |px: i32, frame: i32, desktop: i32, up: bool| -> i32 {
+        if desktop <= 0 || frame == desktop {
+            return px;
+        }
+        let v = px as f64 * frame as f64 / desktop as f64;
+        (if up { v.ceil() } else { v.floor() }) as i32
+    };
+    let (dw, dh) = (frame.monitor.bounds.w, frame.monitor.bounds.h);
     let mut clipped = Vec::new();
     for r in masks {
-        let x0 = (r.x - ox).clamp(0, fw);
-        let y0 = (r.y - oy).clamp(0, fh);
-        let x1 = (r.x + r.w - ox).clamp(0, fw);
-        let y1 = (r.y + r.h - oy).clamp(0, fh);
+        let x0 = scale(r.x - ox, fw, dw, false).clamp(0, fw);
+        let y0 = scale(r.y - oy, fh, dh, false).clamp(0, fh);
+        let x1 = scale(r.x + r.w - ox, fw, dw, true).clamp(0, fw);
+        let y1 = scale(r.y + r.h - oy, fh, dh, true).clamp(0, fh);
         if x1 > x0 && y1 > y0 {
             clipped.push((x0 as usize, y0 as usize, x1 as usize, y1 as usize));
         }
