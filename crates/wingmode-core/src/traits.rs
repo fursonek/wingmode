@@ -2,6 +2,7 @@
 //! traits only, so it builds and tests on any OS with fakes.
 
 use std::future::Future;
+use std::pin::Pin;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -91,6 +92,30 @@ pub trait Injector {
     fn foreground(&mut self) -> Option<Foreground> {
         None
     }
+}
+
+/// A tool of another program that a flight may call.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ToolInfo {
+    /// `server.tool`, as it stands in a `tool` line.
+    pub name: String,
+    pub about: String,
+    /// The arguments it takes: `{query: text, limit?: number}`.
+    pub args: String,
+    /// The person lets this tool run without asking.
+    pub trusted: bool,
+}
+
+/// The tools of other programs (MCP servers) a flight may use instead of the screen.
+pub trait Tools: std::fmt::Debug + Send + Sync {
+    fn list(&self) -> Vec<ToolInfo>;
+
+    /// Calls `name` with a JSON object. An error is what the tool or its program said.
+    fn call<'a>(
+        &'a self,
+        name: &'a str,
+        args: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Result<String>> + Send + 'a>>;
 }
 
 /// What the planner is asked.
