@@ -20,6 +20,8 @@ pub(super) struct World {
     pub windows: Vec<WindowInfo>,
     /// What a live probe finds under any point.
     pub under: Option<UiElement>,
+    /// ... and what comes up there once the mouse has moved.
+    pub comes_up: Option<UiElement>,
     /// The pages in browser windows, by the window's number.
     pub pages: Vec<(isize, &'static str)>,
     /// The first tries to read the controls that fail.
@@ -113,6 +115,10 @@ impl Desk {
 
 impl Injector for Desk {
     fn pointer_move(&mut self, _: Point, _: Motion) -> Result<()> {
+        let mut w = self.0.borrow_mut();
+        if let Some(e) = w.comes_up.clone() {
+            w.under = Some(e);
+        }
         Ok(())
     }
     fn button(&mut self, _: MouseButton, _: bool) -> Result<()> {
@@ -239,7 +245,7 @@ impl Provider for Model {
 pub(super) struct Person {
     yes: bool,
     pub asked: Vec<String>,
-    refused: Vec<String>,
+    pub refused: Vec<String>,
     retries: u32,
     pub on_ask: Option<Box<dyn FnMut()>>,
     /// What the gate said about each action: the deed, and whether it is a secret.

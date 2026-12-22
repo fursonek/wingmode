@@ -1,5 +1,7 @@
 //! The eyes and hands another program uses: the same rules, and answers it can plan from.
 
+use std::time::Duration;
+
 use wingmode_core::{Foreground, Rect, WindowInfo};
 use wingmode_safety::Policy;
 
@@ -137,4 +139,19 @@ async fn lines_that_make_no_sense_run_nothing() {
         );
     }
     assert!(desk.log().is_empty(), "{:?}", desk.log());
+}
+
+#[tokio::test]
+async fn an_id_from_an_old_look_is_found_again_first() {
+    let desk = Desk::new("setup.exe", "Setup").with(|w| {
+        w.snap.elements = vec![el("button", "Back")];
+    });
+    let mut h = hands();
+    look(&mut h, &desk, false).await;
+    desk.change(|w| w.snap.elements = vec![el("button", "Uninstall")]);
+    h.age(Duration::from_secs(60));
+    let mut who = Person::new(true);
+    let done = act(&mut h, &desk, &mut who, "click e1").await.unwrap();
+    assert!(desk.log().is_empty(), "{:?}", desk.log());
+    assert!(done.notes[0].contains("gone"), "{:?}", done.notes);
 }

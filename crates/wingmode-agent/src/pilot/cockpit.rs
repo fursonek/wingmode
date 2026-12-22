@@ -10,7 +10,7 @@ use wingmode_safety::{Decision, Gate, Permit, Policy};
 
 use super::guard::Guard;
 use super::history::tool_result;
-use super::moves::execute;
+use super::moves::{Aim, execute};
 use super::seen::{CLOSED_TITLE, Seen, target_of};
 use super::{
     FlightEvent, FlightOptions, FlightReport, Operator, Outcome, STOP_POLL, Verdict, sleep_or_stop,
@@ -468,7 +468,18 @@ impl<'a, T: UiTree, I: Injector, O: Operator> Cockpit<'a, T, I, O> {
         let paste = !front
             .as_ref()
             .is_some_and(|f| TERMINALS.contains(&f.app.as_str()));
-        let result = execute(self.input, &permit, a, &landing, self.glide, paste);
+        let window = landing.points.last().and_then(|p| self.tree.window_at(*p));
+        let aim = Aim {
+            a,
+            permit: &permit,
+            ctx: &ctx,
+            landing: &landing,
+            seen,
+            window: window.map(|w| w.handle),
+        };
+        let tree = &mut *self.tree;
+        let arrived = |p| aim.check(tree, p);
+        let result = execute(self.input, &permit, a, &landing, self.glide, paste, arrived);
         seen.stale = true;
         match result {
             Ok(note) => {
@@ -488,7 +499,7 @@ impl<'a, T: UiTree, I: Injector, O: Operator> Cockpit<'a, T, I, O> {
                 self.history.push(REST_DROPPED.into());
                 Ok(Flow::Look)
             }
-            Err(e @ Error::Other(_)) => self.skip(a, &e.to_string()),
+            Err(e @ (Error::Other(_) | Error::Stale(_))) => self.skip(a, &e.to_string()),
             Err(e) => {
                 let why = e.to_string();
                 self.op.event(FlightEvent::Skipped {

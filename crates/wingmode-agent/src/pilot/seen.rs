@@ -1,6 +1,6 @@
 //! What the model was shown this step, and how its targets map to the desktop.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use wingmode_core::{
     Action, Error, Foreground, Key, Modifier, Point, Result, Target, UiElement, UiSnapshot, UiTree,
@@ -10,7 +10,10 @@ use wingmode_vision::EncodedImage;
 
 /// Cap on looking elements up again in the middle of a batch, so a stalled app cannot freeze
 /// it.
-const RERUN_TREE_BUDGET: Duration = Duration::from_millis(1200);
+pub(super) const RERUN_TREE_BUDGET: Duration = Duration::from_millis(1200);
+
+/// How long the words of a dialog in a view are taken for what it says now.
+const FRESH: Duration = Duration::from_millis(1500);
 
 /// The title a view of a closed window carries: a private one, or Wingmode's own. No window has
 /// it, so the rules read the window itself before anything happens in it.
@@ -23,6 +26,7 @@ pub(super) struct Seen {
     pub snap: UiSnapshot,
     /// An input action ran since `snap` was taken, so element bounds may have moved.
     pub stale: bool,
+    pub at: Instant,
 }
 
 /// Everything `a` points at, in order.
@@ -62,7 +66,18 @@ impl Seen {
             overview: false,
             snap,
             stale: false,
+            at: Instant::now(),
         }
+    }
+
+    /// Whether the view was taken a while ago: a dialog may have come up or changed since.
+    pub fn is_old(&self) -> bool {
+        self.stale || self.at.elapsed() > FRESH
+    }
+
+    /// A control as the safety rules see it, in a window of `app`.
+    pub fn judged(&self, e: &UiElement, app: &str) -> Element {
+        judged(e, !BROWSERS.contains(&app) || self.snap.in_page(e))
     }
 
     fn element<T: UiTree>(&self, tree: &mut T, id: u32, budget: Duration) -> Result<UiElement> {
@@ -174,7 +189,7 @@ impl Seen {
         let listed = boxes && about.is_some_and(|e| row_of(&self.snap, e).is_some());
         let moved_on = ctx.title != self.snap.title;
         let again = moved_on && (browser || (boxes && pressed.is_some()));
-        let fresh = (again || (self.stale && (plain || listed)))
+        let fresh = (again || (self.is_old() && (plain || listed)))
             .then(|| tree.snapshot(budget.min(RERUN_TREE_BUDGET)).ok())
             .flatten();
         let snap = fresh.as_ref().unwrap_or(&self.snap);

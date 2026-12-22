@@ -378,3 +378,26 @@ async fn replies_cut_short_count_towards_the_limit() {
     assert_eq!((r.outcome, r.steps), (Outcome::Done, 2));
     assert!(r.usage.input_tokens > 500, "{:?}", r.usage);
 }
+
+#[tokio::test]
+async fn what_comes_up_under_the_pointer_is_not_pressed() {
+    let click = |on: &'static str, up: UiElement, yes: bool| async move {
+        let desk = Desk::new("chrome.exe", "Shop - Google Chrome").with(|w| {
+            w.snap.elements = vec![el("button", on)];
+            w.under = Some(el("button", on));
+            w.comes_up = Some(up);
+        });
+        let model = Model::says(&["click e1", "done"]);
+        let mut who = Person::new(yes);
+        flight(&desk, &model, &mut who, &opts()).await;
+        (desk.log().contains(&"click".to_string()), who.refused)
+    };
+    let (pressed, why) = click("Details", el("button", "Buy now"), true).await;
+    assert!(!pressed && why[0].contains("came up"), "{why:?}");
+    // A yes to "Send" is not one to its neighbour.
+    let (pressed, why) = click("Send", el("button", "Schedule"), true).await;
+    assert!(!pressed && why[0].contains("came up"), "{why:?}");
+    // The words on a button are the button.
+    let (pressed, why) = click("Details", el("text", "Details"), true).await;
+    assert!(pressed, "{why:?}");
+}

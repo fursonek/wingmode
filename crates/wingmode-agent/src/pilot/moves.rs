@@ -4,13 +4,13 @@
 use std::time::{Duration, Instant};
 
 use wingmode_core::{
-    Action, Chord, Error, Foreground, Injector, Key, Modifier, Motion, MouseButton, Result,
+    Action, Chord, Error, Foreground, Injector, Key, Modifier, Motion, MouseButton, Point, Result,
     ScrollDir, UiElement, UiTree,
 };
-use wingmode_safety::Permit;
+use wingmode_safety::{Context, Permit, classify};
 
 use super::cockpit::{Cockpit, Flow, REST_DROPPED};
-use super::seen::{Landing, Seen, target_of};
+use super::seen::{Landing, RERUN_TREE_BUDGET, Seen, target_of};
 use super::{Operator, STOP_POLL};
 
 /// Brief pause after clicking an input field in real flights so slow apps accept focus before
@@ -221,7 +221,74 @@ impl<T: UiTree, I: Injector, O: Operator> Cockpit<'_, T, I, O> {
     }
 }
 
-/// Runs one action. The permit must have been issued for exactly this action.
+/// What a permit was given for, to hold against what is under the pointer once it arrives: a
+/// page may have moved, or a dialog come up, while the model was thinking or the mouse was on
+/// its way.
+pub(super) struct Aim<'a> {
+    pub a: &'a Action,
+    pub permit: &'a Permit,
+    pub ctx: &'a Context,
+    pub landing: &'a Landing,
+    pub seen: &'a Seen,
+    /// The window under the point before the mouse set off.
+    pub window: Option<isize>,
+}
+
+impl Aim<'_> {
+    /// `Err` when a press at `p` would do something else than what was allowed.
+    pub fn check<T: UiTree>(&self, tree: &mut T, p: Point) -> Result<()> {
+        let other = tree
+            .window_at(p)
+            .is_some_and(|w| !w.minor && self.window.is_some_and(|then| then != w.handle));
+        if other {
+            return Err(Error::Other(
+                "another window came up there: look again".into(),
+            ));
+        }
+        let Ok(Some(now)) = tree.element_at(p) else {
+            return Ok(());
+        };
+        let then = self.landing.element.as_ref();
+        if then.is_some_and(|t| t.role == now.role && t.name == now.name) {
+            return Ok(());
+        }
+        let ctx = Context {
+            element: Some(self.seen.judged(&now, &self.ctx.app)),
+            ..self.ctx.clone()
+        };
+        let verdict = classify(self.a, &ctx);
+        let more = verdict.refuse || verdict.class > self.permit.class();
+        // A yes is for the control the person saw, not for its neighbour.
+        let named = now.actionable() && !now.name.is_empty();
+        let swapped = named && then.is_some_and(|t| !overlap(&t.name, &now.name));
+        if more || (swapped && self.permit.approved()) {
+            return Err(Error::Other(format!(
+                "{} \"{}\" came up under the pointer: look again",
+                now.role, now.name
+            )));
+        }
+        // Another control lies there. The one that was meant must at least still exist.
+        if swapped
+            && target_of(self.a).is_some()
+            && let Some(t) = then
+            && let Ok(fresh) = tree.snapshot(RERUN_TREE_BUDGET)
+            && fresh.find_again(t).is_none_or(|t| !t.bounds.contains(p))
+        {
+            return Err(Error::Stale(format!(
+                "{} \"{}\" is not where it was: look again",
+                t.role, t.name
+            )));
+        }
+        Ok(())
+    }
+}
+
+fn overlap(a: &str, b: &str) -> bool {
+    a.contains(b) || b.contains(a)
+}
+
+/// Runs one action. The permit must have been issued for exactly this action. `arrived` has the
+/// last word once the pointer is where a click goes.
 pub(super) fn execute<I: Injector>(
     input: &mut I,
     permit: &Permit,
@@ -229,6 +296,7 @@ pub(super) fn execute<I: Injector>(
     landing: &Landing,
     glide: Motion,
     paste: bool,
+    mut arrived: impl FnMut(Point) -> Result<()>,
 ) -> Result<Option<String>> {
     if !permit.covers(a) {
         return Err(Error::Input(format!("no permit for `{a}`")));
@@ -243,11 +311,13 @@ pub(super) fn execute<I: Injector>(
     match a {
         Action::Click { button, count, .. } => {
             input.pointer_move(at(0)?, glide)?;
+            arrived(at(0)?)?;
             input.click(*button, *count)?;
         }
         Action::Type { target, text } => {
             if target.is_some() {
                 input.pointer_move(at(0)?, glide)?;
+                arrived(at(0)?)?;
                 input.click(MouseButton::Left, 1)?;
                 if !matches!(glide, Motion::Instant) {
                     std::thread::sleep(TYPE_FOCUS_SETTLE);

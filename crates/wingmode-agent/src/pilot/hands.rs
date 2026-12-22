@@ -2,6 +2,8 @@
 //! the view, sends action lines, and gets back what happened. Every line passes the same gate
 //! as in a flight, and only the person at the computer can answer a hold.
 
+use std::time::Instant;
+
 use wingmode_core::{Action, Error, Injector, Result, ScreenSource, UiTree, windows_text};
 use wingmode_models::parse_plan;
 use wingmode_safety::Policy;
@@ -56,6 +58,14 @@ impl Hands {
             opts: FlightOptions { live: true, ..opts },
             seen: None,
             kept: None,
+        }
+    }
+
+    /// Makes the last look `by` older than it is.
+    #[cfg(test)]
+    pub fn age(&mut self, by: std::time::Duration) {
+        if let Some(s) = &mut self.seen {
+            s.at -= by;
         }
     }
 
@@ -128,6 +138,7 @@ impl Hands {
             overview: false,
             snap: view.snap,
             stale: false,
+            at: Instant::now(),
         });
         Ok(Sight { text, picture })
     }
@@ -170,6 +181,8 @@ impl Hands {
         let Some(seen) = self.seen.as_mut() else {
             return Ok(Acted::default());
         };
+        // The other program took its time: what it was shown has to be found again.
+        seen.stale = seen.is_old();
         let mut ended = None;
         for a in &actions {
             match c.run(a, seen).await? {

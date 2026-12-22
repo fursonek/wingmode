@@ -209,6 +209,7 @@ where
                 img,
                 snap: view.snap,
                 stale: false,
+                at: Instant::now(),
             };
             let hist_from = c.history.len();
 
