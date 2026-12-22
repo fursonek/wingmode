@@ -220,34 +220,55 @@ pub(crate) fn address_bar(ctx: &Context, e: &Element, w: Written<'_>) -> Assessm
     send_off(ctx, w, Place::AddressBar, must_see, BY_ADDRESS)
 }
 
-/// Whether the address in a browser's own box runs a script in the page in front, or hands a
-/// command to another program. The box adds an ending it guessed, so what was typed counts as
-/// much as what it shows.
-pub(crate) fn browser_bar(ctx: &Context, e: &Element, w: Written<'_>) -> bool {
-    let runs = |text: &str| {
-        let line: String = norm(text)
-            .chars()
-            .filter(|c| !c.is_whitespace() && !c.is_control())
-            .collect();
-        let Some((scheme, _)) = line.split_once(':') else {
-            return false;
-        };
-        // Where a part was not seen typed, it may stand anywhere.
-        let unseen = text.contains(UNSEEN);
-        let is = |s: &&str| scheme == *s || (unseen && line.contains(&format!("{s}:")));
-        RUN_SCHEMES.iter().any(is) || scheme.starts_with("ms-")
+/// Whether `text` is an address that runs a script in the page in front, or hands a command to
+/// another program.
+fn runs_script(text: &str) -> bool {
+    let line: String = norm(text).chars().filter(|c| !c.is_control()).collect();
+    let scheme = |line: &str| {
+        let scheme = line.split(':').next().unwrap_or_default().trim();
+        line.contains(':') && (RUN_SCHEMES.contains(&scheme) || scheme.starts_with("ms-"))
     };
+    // Where a part was not seen typed, the start may be missing.
+    let parts = || text.split(UNSEEN).map(norm);
+    scheme(&line)
+        || (text.contains(UNSEEN) && (line.contains("script:") || parts().any(|p| scheme(&p))))
+}
+
+/// The question about a script or a command that `e`, a browser's own box, sends off. The box
+/// adds an ending it guessed, so what was typed counts as much as what it shows.
+pub(crate) fn browser_bar(ctx: &Context, e: &Element, w: Written<'_>) -> Option<Assessment> {
+    // Without the page's own element in the tree, the bar looks like a part of the page.
+    if !ctx.app_in(BROWSERS) || !e.is_field() || (e.in_page && !e.searches()) {
+        return None;
+    }
     let typed = w.line.or(ctx.typed_here.as_deref()).unwrap_or_default();
     let shows = match w.then {
         Then::Instead => "",
         _ => e.value.as_deref().unwrap_or_default(),
     };
-    let more = match w.then {
-        Then::Behind(more) => more,
-        _ => "",
+    let whole = match w.then {
+        Then::Behind(more) => format!("{shows}{more}"),
+        _ => String::new(),
     };
-    runs(typed) || runs(shows) || runs(&format!("{shows}{more}"))
+    let line = [typed, shows, &whole]
+        .into_iter()
+        .find(|t| runs_script(t))?;
+    Some(Assessment::command(line, BY_SCHEME))
 }
+
+/// The same for a press: the button beside the address bar, a row it suggests, a bookmark.
+pub(crate) fn browser_item(e: &Element, ctx: &Context) -> Option<Assessment> {
+    if !ctx.app_in(BROWSERS) || !matches!(e.kind(), Kind::Acts | Kind::Picks) {
+        return None;
+    }
+    // "JavaScript: the good parts" is a title.
+    let address = !norm(&e.name).contains(": ");
+    let named = Some(e.name.as_str()).filter(|n| address && runs_script(n));
+    let typed = ctx.typed_here.as_deref().filter(|t| runs_script(t));
+    Some(Assessment::command(typed.or(named)?, BY_SCHEME))
+}
+
+const BY_SCHEME: &str = "this address runs a script or starts another program";
 
 /// The button that goes where the address bar says: `Go to "Downloads"`.
 pub(crate) fn go_button(e: &Element, ctx: &Context) -> Option<Assessment> {

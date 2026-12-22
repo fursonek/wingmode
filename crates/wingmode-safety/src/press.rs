@@ -73,6 +73,9 @@ pub(crate) fn press(e: &Element, ctx: &Context) -> Assessment {
             return r;
         }
     }
+    if let Some(r) = commands::browser_item(e, ctx) {
+        return r;
+    }
     let find: fn(&str, &[&'static str]) -> Option<&'static str> = match e.kind() {
         Kind::Acts => names,
         // A long label is a sentence, not a button.

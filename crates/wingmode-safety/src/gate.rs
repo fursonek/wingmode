@@ -3,12 +3,12 @@
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::time::{Duration, Instant};
 
-use wingmode_core::{Action, Key, Modifier, MouseButton, RiskClass, Target};
+use wingmode_core::{Action, Chord, Key, Modifier, MouseButton, RiskClass, Target};
 use wingmode_input::PhysicalPress;
 
 use crate::commands::UNSEEN;
 use crate::context::{Context, Kind};
-use crate::lists::EDITORS;
+use crate::lists::{BROWSERS, EDITORS};
 use crate::policy::Policy;
 use crate::risk::{Assessment, classify};
 use crate::selection::Selection;
@@ -122,6 +122,15 @@ const LATE: Duration = Duration::from_secs(3);
 const MAX_LINE: usize = 4000;
 /// The most of a command, or of a tool's arguments, that fits on the card.
 const SHOWN: usize = 90;
+
+/// Ctrl+L, Alt+D, or a new tab or window.
+fn goes_to_address(c: &Chord) -> bool {
+    match c.key {
+        Key::Char('l' | 't' | 'n' | 'k' | 'e') => c.mods == [Modifier::Ctrl],
+        Key::Char('d') => c.mods == [Modifier::Alt],
+        _ => false,
+    }
+}
 
 /// The start of `text`, and how much of it the card leaves out.
 fn shown(text: &str) -> (String, String) {
@@ -247,6 +256,8 @@ impl Gate {
                     at: Instant::now(),
                 });
             }
+            // The address bar comes up with its text selected: typing replaces it.
+            Action::Key(c) if ctx.app_in(BROWSERS) && goes_to_address(c) => self.typed = None,
             // Select all, then type: what follows replaces everything. In a terminal, which an
             // editor has too, the keys only go to the start of the line.
             Action::Key(c)

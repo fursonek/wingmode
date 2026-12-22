@@ -395,3 +395,70 @@ fn a_letter_in_the_menu_of_a_file_asks() {
     menu.focused = el("listitem", "notes.txt");
     assert_eq!(fresh(&key(&[], Key::Char('d')), &menu), RiskClass::Safe);
 }
+
+#[test]
+fn a_script_is_a_command_however_the_address_bar_is_sent_off() {
+    let script = "javascript:document.forms[0].submit()";
+    let bar = |in_page| {
+        Some(Element {
+            in_page,
+            value: Some(script.into()),
+            ..el("edit", "Address and search bar").unwrap()
+        })
+    };
+    let mut page = Context::new("chrome.exe", "Shop - Google Chrome");
+    let vault = "https://vault.bitwarden.com/#/vault";
+    for url in [
+        "https://mail.google.com/mail/u/0/",
+        "https://shop.example/",
+        vault,
+    ] {
+        page.page = Some(url.into());
+        page.focused = bar(false);
+        let sends_off = |a: &Action, page: &Context| {
+            let mut g = Gate::new();
+            let _ = g.authorize(&types(script), page);
+            match g.authorize(a, page) {
+                Decision::Go(_) => panic!("{url}: {a} goes"),
+                Decision::Hold(req) => assert!(url != vault && req.class == RiskClass::Run),
+                Decision::Refuse(_) => assert_eq!(url, vault),
+            }
+        };
+        for with in [Modifier::Ctrl, Modifier::Alt, Modifier::Shift] {
+            sends_off(&key(&[with], Key::Enter), &page);
+        }
+        for (role, name) in [("listitem", script), ("button", "Go to the address")] {
+            page.element = Some(Element {
+                in_page: false,
+                ..el(role, name).unwrap()
+            });
+            sends_off(&click(MouseButton::Left), &page);
+        }
+    }
+    // A bar the tree lists without its page.
+    page.page = None;
+    page.focused = bar(true);
+    let go = types(&format!("{script}\n"));
+    assert_eq!(fresh(&go, &page), RiskClass::Run);
+}
+
+#[test]
+fn a_search_with_a_colon_in_it_is_a_search() {
+    let mut page = Context::new("chrome.exe", "News - Google Chrome");
+    page.focused = Some(Element {
+        in_page: false,
+        ..el("edit", "Address and search bar").unwrap()
+    });
+    for text in [
+        "css cursor: pointer\n",
+        "premier league scores: today\n",
+        "research: ai agents\n",
+        "https://en.wikipedia.org/wiki/Features:_a\n",
+    ] {
+        let mut g = Gate::new();
+        asks(&mut g, &key(&[Modifier::Ctrl], Key::Char('l')), &page);
+        assert_eq!(asks(&mut g, &types(text), &page), RiskClass::Safe, "{text}");
+    }
+    page.element = el("link", "JavaScript: the good parts");
+    assert_eq!(fresh(&click(MouseButton::Left), &page), RiskClass::Safe);
+}

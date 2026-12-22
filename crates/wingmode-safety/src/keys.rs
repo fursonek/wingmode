@@ -67,9 +67,8 @@ pub(crate) fn enter_here(ctx: &Context, at: Option<&Element>, w: Written<'_>) ->
         return Assessment::command(line, "this command of the editor runs something");
     }
     let browser = ctx.app_in(BROWSERS);
-    if browser && !e.in_page && commands::browser_bar(ctx, e, w) {
-        let line = line.or(e.value.as_deref()).unwrap_or_default();
-        return Assessment::command(line, "this address runs a script or starts another program");
+    if let Some(r) = commands::browser_bar(ctx, e, w) {
+        return r;
     }
     let chat = ctx.app_in(MESSENGERS) || (browser && ctx.host_in(CHAT_HOSTS));
     if (chat && e.searches_in_chat()) || (!chat && e.searches()) {
@@ -148,6 +147,13 @@ pub(crate) fn chord(c: &Chord, ctx: &Context) -> Assessment {
         }
     }
     if let Some(r) = code::runs_at(c, ctx) {
+        return r;
+    }
+    // Ctrl, Alt or Shift with it only choose where the page opens.
+    if c.key == Key::Enter
+        && let Some(e) = &ctx.focused
+        && let Some(r) = commands::browser_bar(ctx, e, Written::default())
+    {
         return r;
     }
     match c.key {
