@@ -42,6 +42,13 @@ try {
     if ($SkipBuild -and -not (Test-Path "$bin/wingmode.exe")) { $bin = "$root/target/release" }
     $exes = "$bin/wingmode.exe", "$bin/wingmode-app.exe"
 
+    # A fresh Windows has no Visual C++ runtime, so a program that asks for it does not start there.
+    # RUSTFLAGS in the environment would switch off the setting in .cargo/config.toml.
+    foreach ($exe in $exes) {
+        $text = [Text.Encoding]::Latin1.GetString([IO.File]::ReadAllBytes($exe))
+        if ($text -match '(?i)(vcruntime|msvcp)\d+(_\d)?\.dll') { throw "$exe needs $($Matches[0])" }
+    }
+
     function Invoke-Sign([string[]]$Files) {
         if (-not $env:WINGMODE_SIGN) { return }
         $program, $rest = $env:WINGMODE_SIGN -split ' '
