@@ -70,13 +70,11 @@ pub mod calls {
 pub mod fonts {
     /// Display: uppercase headings.
     pub const DISPLAY_EXTRABOLD: &[u8] = include_bytes!("../fonts/ArchivoExpanded-ExtraBold.ttf");
-    pub const DISPLAY_SEMIBOLD: &[u8] = include_bytes!("../fonts/ArchivoExpanded-SemiBold.ttf");
     /// Text.
     pub const SANS_REGULAR: &[u8] = include_bytes!("../fonts/Archivo-Regular.ttf");
     pub const SANS_SEMIBOLD: &[u8] = include_bytes!("../fonts/Archivo-SemiBold.ttf");
     /// Readouts and HUD captions.
     pub const MONO_REGULAR: &[u8] = include_bytes!("../fonts/GeistMono-Regular.ttf");
-    pub const MONO_SEMIBOLD: &[u8] = include_bytes!("../fonts/GeistMono-SemiBold.ttf");
 }
 
 #[cfg(test)]
@@ -92,11 +90,9 @@ mod tests {
     fn fonts_are_truetype() {
         for f in [
             fonts::DISPLAY_EXTRABOLD,
-            fonts::DISPLAY_SEMIBOLD,
             fonts::SANS_REGULAR,
             fonts::SANS_SEMIBOLD,
             fonts::MONO_REGULAR,
-            fonts::MONO_SEMIBOLD,
         ] {
             assert_eq!(&f[..4], &[0, 1, 0, 0], "not a TrueType font");
         }
