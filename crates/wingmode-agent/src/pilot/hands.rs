@@ -185,7 +185,16 @@ impl Hands {
         seen.stale = seen.is_old();
         let mut ended = None;
         for a in &actions {
-            match c.run(a, seen).await? {
+            let flow = match c.run(a, seen).await {
+                Ok(f) => f,
+                // The program must know what ran before it broke.
+                Err(e) if c.executed > 0 => {
+                    c.history.push(format!("{a}  # failed: {e}"));
+                    break;
+                }
+                Err(e) => return Err(e),
+            };
+            match flow {
                 Flow::Next => {}
                 Flow::Look => break,
                 Flow::End(Outcome::Done) => break,

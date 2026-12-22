@@ -27,6 +27,8 @@ pub(super) struct World {
     /// The first tries to read the controls that fail.
     pub deaf: u32,
     pub focused: Option<UiElement>,
+    /// The wheel breaks.
+    pub jammed: bool,
     /// `focus` finds no window.
     pub stays: bool,
     /// Apps `open` can start, and the window each one brings up.
@@ -130,6 +132,9 @@ impl Injector for Desk {
         self.note("click".into())
     }
     fn scroll(&mut self, _: i32, _: i32) -> Result<()> {
+        if self.0.borrow().jammed {
+            return Err(Error::Input("no wheel".into()));
+        }
         self.note("scroll".into())
     }
     fn key(&mut self, c: &Chord) -> Result<()> {

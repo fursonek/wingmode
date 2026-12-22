@@ -155,3 +155,16 @@ async fn an_id_from_an_old_look_is_found_again_first() {
     assert!(desk.log().is_empty(), "{:?}", desk.log());
     assert!(done.notes[0].contains("gone"), "{:?}", done.notes);
 }
+
+#[tokio::test]
+async fn what_ran_before_a_failure_is_still_told() {
+    let desk = mail().with(|w| w.jammed = true);
+    let mut who = Person::new(true);
+    let lines = "key tab\nscroll down 3\nkey tab";
+    let done = act(&mut hands(), &desk, &mut who, lines).await.unwrap();
+    assert_eq!(done.notes.len(), 2, "{:?}", done.notes);
+    assert!(done.notes[1].contains("failed"), "{:?}", done.notes);
+    assert_eq!(desk.log(), ["key tab"]);
+    let first = act(&mut hands(), &desk, &mut who, "scroll down 3").await;
+    assert!(first.is_err());
+}

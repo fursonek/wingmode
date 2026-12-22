@@ -183,10 +183,15 @@ impl Plane {
             }
             return Ok(Answer::failed(text));
         }
-        let seen = self.look(op, picture)?;
-        Ok(Answer {
-            text: format!("{text}\n{}", seen.text),
-            ..seen
+        // What ran, ran: a program that heard only of the look that failed would do it again.
+        Ok(match self.look(op, picture) {
+            Ok(seen) => Answer {
+                text: format!("{text}\n{}", seen.text),
+                ..seen
+            },
+            Err(e) => Answer::failed(format!(
+                "{text}\nLooking at the screen after that failed: {e}"
+            )),
         })
     }
 
