@@ -34,6 +34,21 @@ pub(crate) fn same_place(a: Target, b: Target) -> bool {
     }
 }
 
+/// Where `a` clicks with the left button: a click, typing at a place, which clicks there first,
+/// and a drag that ends where it began.
+pub(crate) fn clicks(a: &Action) -> Option<Target> {
+    match a {
+        Action::Click {
+            target,
+            button: MouseButton::Left,
+            ..
+        } => Some(*target),
+        Action::Type { target, .. } => *target,
+        Action::Drag { from, to } if same_place(*from, *to) => Some(*to),
+        _ => None,
+    }
+}
+
 /// Where a left click went.
 #[derive(Debug)]
 struct LastClick {
@@ -101,18 +116,13 @@ impl Selection {
 
     /// Whether `a` clicks where a click went a moment before.
     pub fn again(&self, a: &Action, ctx: &Context) -> bool {
-        let Action::Click {
-            target,
-            button: MouseButton::Left,
-            ..
-        } = a
-        else {
+        let Some(target) = clicks(a) else {
             return false;
         };
         self.clicked.as_ref().is_some_and(|c| {
             let same = match (&c.on, role_and_name(ctx)) {
                 (Some(then), Some(now)) => *then == now,
-                _ => same_place(c.target, *target),
+                _ => same_place(c.target, target),
             };
             same && c.title == ctx.title && c.at.elapsed() < DOUBLE_CLICK
         })
@@ -120,15 +130,10 @@ impl Selection {
 
     /// Keeps up with what `a` does to the selection.
     pub fn follow(&mut self, a: &Action, ctx: &Context) {
-        if let Action::Click {
-            target,
-            button: MouseButton::Left,
-            ..
-        } = a
-        {
+        if let Some(target) = clicks(a) {
             self.clicked = Some(LastClick {
                 title: ctx.title.clone(),
-                target: *target,
+                target,
                 on: role_and_name(ctx),
                 at: Instant::now(),
             });
@@ -153,7 +158,7 @@ impl Selection {
         let several = self.picked(ctx) == Some(Picked::Several);
         let now = match a {
             // A button or a menu item works on what is selected and leaves it so.
-            Action::Click { .. } => match &ctx.element {
+            _ if matches!(a, Action::Click { .. }) || clicks(a).is_some() => match &ctx.element {
                 Some(e) if e.kind() == Kind::Acts => return,
                 Some(e) => as_picked(e, ctx),
                 None => None,

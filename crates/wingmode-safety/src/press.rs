@@ -159,6 +159,10 @@ pub(crate) fn click_on(e: Option<&Element>, by_pixel: bool, ctx: &Context) -> As
     let Some(e) = e else {
         return press_blind(ctx);
     };
+    let listed = ctx.app_in(FILE_MANAGERS) && e.kind() != Kind::Acts;
+    if ctx.again && listed && commands::is_program(e, ctx) {
+        return opens(&Picked::Program(quoted(e)));
+    }
     let r = press(e, ctx);
     // A pane or a canvas with no name says nothing about what is drawn there.
     if r.is_safe() && by_pixel && e.kind() == Kind::Label && e.name.trim().is_empty() {

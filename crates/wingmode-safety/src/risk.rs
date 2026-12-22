@@ -7,11 +7,11 @@
 use wingmode_core::{Action, Key, Modifier, MouseButton, RiskClass, Target};
 
 use crate::commands::{self, Then, Written};
-use crate::context::{Context, Element, Kind};
+use crate::context::{Context, Element};
 use crate::keys::{chord, enter_here, tabs_onto_a_button, typed_at_button};
 use crate::lists::*;
-use crate::press::{click_on, opens, press, press_blind, quoted};
-use crate::selection::{Picked, same_place};
+use crate::press::{click_on, press, quoted};
+use crate::selection::same_place;
 use crate::words::{denied_word, mentions, names, norm};
 
 /// The rules' verdict on one action.
@@ -227,17 +227,13 @@ fn judge(a: &Action, ctx: &Context) -> Assessment {
             button: MouseButton::Right,
             ..
         } => Assessment::safe(),
-        Action::Click { target, count, .. } => match element {
-            Some(e) => {
-                let twice = *count > 1 || ctx.again;
-                let listed = ctx.app_in(FILE_MANAGERS) && e.kind() != Kind::Acts;
-                if twice && listed && commands::is_program(e, ctx) {
-                    return opens(&Picked::Program(quoted(e)));
-                }
-                click_on(element, matches!(target, Target::Pixel(_)), ctx)
-            }
-            None => press_blind(ctx),
-        },
+        Action::Click { target, count, .. } => {
+            let twice = Context {
+                again: ctx.again || *count > 1,
+                ..ctx.clone()
+            };
+            click_on(element, matches!(target, Target::Pixel(_)), &twice)
+        }
         Action::Drag { from, to } => {
             let nowhere = same_place(*from, *to);
             match element {

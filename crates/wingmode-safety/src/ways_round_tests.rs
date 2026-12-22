@@ -496,3 +496,31 @@ fn a_letter_after_a_right_click_picks_from_the_menu() {
     asks(&mut g, &key(&[], Key::Esc), &folder);
     assert_eq!(asks(&mut g, &letter, &folder), RiskClass::Safe);
 }
+
+#[test]
+fn typing_at_a_file_and_a_still_drag_are_clicks_too() {
+    let at = Target::Pixel(Point::new(300, 110));
+    let click = Action::Click {
+        target: at,
+        button: MouseButton::Left,
+        count: 1,
+    };
+    let fill = Action::Type {
+        target: Some(at),
+        text: String::new(),
+    };
+    let still = Action::Drag { from: at, to: at };
+    let mut folder = Context::new("explorer.exe", "Downloads - File Explorer");
+    folder.element = el("listitem", "setup.exe");
+    for a in [&click, &fill, &still] {
+        for b in [&click, &fill, &still] {
+            let mut g = Gate::new();
+            assert_eq!(asks(&mut g, a, &folder), RiskClass::Safe, "{a}");
+            assert_eq!(asks(&mut g, b, &folder), RiskClass::Run, "{a}, {b}");
+        }
+        // Where one click opens a file.
+        folder.again = true;
+        assert_eq!(fresh(a, &folder), RiskClass::Run, "{a}");
+        folder.again = false;
+    }
+}

@@ -191,7 +191,7 @@ impl Seen {
         let browser = BROWSERS.contains(&ctx.app.as_str());
         let boxes = ctx.takes_commands();
         let asks = needs_focus(a) || (boxes && !matches!(a, Action::Scroll { .. }));
-        ctx.again = boxes && matches!(a, Action::Click { .. }) && tree.opens_on_click();
+        ctx.again = boxes && element.is_some() && tree.opens_on_click();
         let focused = asks.then(|| self.focused(tree)).flatten();
         if place.behind {
             // Nothing is known of that window but what is under the pointer.
