@@ -52,3 +52,26 @@ fn a_long_text_in_any_alphabet_is_cut_between_letters() {
         );
     }
 }
+
+#[test]
+fn a_channel_called_research_is_not_a_search_box() {
+    let enter = key(&[], Key::Enter);
+    let mut slack = Context::new("slack.exe", "research - Acme - Slack");
+    for (name, class) in [
+        ("Message to research", RiskClass::Send),
+        ("Type a message to Findus", RiskClass::Send),
+        ("Write to Findus", RiskClass::Send),
+        ("Wiadomość do: Szukalski", RiskClass::Send),
+        ("Search", RiskClass::Safe),
+        ("Quick search", RiskClass::Safe),
+        ("Szukaj wiadomości", RiskClass::Safe),
+    ] {
+        slack.focused = el("edit", name);
+        assert_eq!(fresh(&enter, &slack), class, "{name}");
+        assert_eq!(fresh(&types("hi\n"), &slack), class, "{name}");
+    }
+    // Elsewhere too: a comment under a page about finding things.
+    let mut page = Context::new("chrome.exe", "Lost and found - Google Chrome");
+    page.focused = el("edit", "Comment on lost and found");
+    assert_eq!(fresh(&enter, &page), RiskClass::Send);
+}

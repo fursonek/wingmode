@@ -54,15 +54,16 @@ pub(crate) fn enter_here(ctx: &Context, at: Option<&Element>, w: Written<'_>) ->
     if !e.is_field() && e.kind() != Kind::Label {
         return press(e, ctx);
     }
-    if e.searches() {
+    let browser = ctx.app_in(BROWSERS);
+    let chat = ctx.app_in(MESSENGERS) || (browser && ctx.host_in(CHAT_HOSTS));
+    if (chat && e.searches_in_chat()) || (!chat && e.searches()) {
         return Assessment::safe();
     }
-    let browser = ctx.app_in(BROWSERS);
     if browser && !e.in_page {
         // The address bar and the rest of the browser's own controls.
         return Assessment::safe();
     }
-    if ctx.app_in(MESSENGERS) || (browser && ctx.host_in(CHAT_HOSTS)) {
+    if chat {
         return Assessment::of(RiskClass::Send, "Enter sends the message");
     }
     if ctx.app_in(MAIL_APPS) || (browser && ctx.host_in(MAIL_HOSTS)) {

@@ -62,9 +62,21 @@ impl Element {
         stems.iter().any(|s| n.contains(s))
     }
 
-    /// Enter here only searches or goes to an address.
+    /// Enter here only searches or goes to an address. "Message to research" does not: what
+    /// comes first in the name is what the field is for.
     pub(crate) fn searches(&self) -> bool {
-        self.is_field() && self.name_has(SEARCH_STEMS)
+        let n = norm(&self.name);
+        let first = |stems: &[&str]| stems.iter().filter_map(|s| n.find(s)).min();
+        self.is_field()
+            && first(SEARCH_STEMS).is_some_and(|s| first(MESSAGE_STEMS).is_none_or(|m| s < m))
+    }
+
+    /// The same in a chat, where a field may carry the name of a person or a channel ("Write to
+    /// Findus"): the word has to stand at the start.
+    pub(crate) fn searches_in_chat(&self) -> bool {
+        let n = norm(&self.name);
+        let mut words = n.split_whitespace().take(2);
+        self.searches() && words.any(|w| SEARCH_STEMS.iter().any(|s| w.starts_with(s)))
     }
 
     /// A password or a code goes in here: what is typed is neither shown nor written down.
