@@ -147,6 +147,26 @@ impl Usage {
     }
 }
 
+/// What a model charges, in US dollars per million tokens.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Price {
+    pub input: f64,
+    /// Input read from the provider's prompt cache.
+    pub cached_input: f64,
+    pub output: f64,
+}
+
+impl Price {
+    /// The cost of `usage` in US dollars.
+    pub fn cost(&self, usage: Usage) -> f64 {
+        let fresh = usage.input_tokens.saturating_sub(usage.cached_input_tokens);
+        (fresh as f64 * self.input
+            + usage.cached_input_tokens as f64 * self.cached_input
+            + usage.output_tokens as f64 * self.output)
+            / 1e6
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct PlanReply {
     pub text: String,
