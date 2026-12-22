@@ -1,244 +1,296 @@
-//! The first-run welcome, in three steps: the key, who is the pilot, a first preview.
+//! The first-run welcome, in four steps: the model, who is in charge, the voice, a first
+//! preview. Each shows the Island as it looks then.
 
-use eframe::egui::{self, Align, CornerRadius, Id, Layout, Sense, Stroke, Ui, vec2};
+use egui::{Align, Color32, CornerRadius, Layout, Pos2, Rect, Sense, Stroke, Ui, vec2};
+use wingmode_core::RiskClass;
+use wingmode_overlay::{FlySteps, IslandView, ListenLabel, ResultTone, Tone};
 
-use super::{Panel, WingmodeApp};
+use super::WingmodeApp;
+use super::settings::title;
+use super::window::child;
 use crate::style::*;
 use crate::widgets::*;
 
+const STEPS: [&str; 4] = ["Pick a model", "Stay in charge", "Say it", "Try it"];
 const SAMPLE: &str = "Open Notepad and write a shopping list for pancakes";
+/// The pictures' ground: an evening sky, for the black Island to stand out on.
+const SKY: Color32 = Color32::from_rgb(0xa8, 0xd8, 0xff);
 
-enum Act {
-    Next,
-    Back,
-    Finish,
-    TryPreview,
+#[derive(Default)]
+pub struct Welcome {
+    step: usize,
+    since: f64,
+}
+
+impl Welcome {
+    pub fn go(&mut self, step: usize, now: f64) {
+        self.step = step.min(STEPS.len() - 1);
+        self.since = now;
+    }
 }
 
 impl WingmodeApp {
-    pub(super) fn welcome(&mut self, ui: &mut Ui) {
+    /// The steps, on the left. Returns whether the person has seen enough.
+    pub(super) fn welcome_steps(&mut self, ui: &mut Ui) -> bool {
         let now = ui.input(|i| i.time);
-        let step = self.welcome_step.min(2);
-        let mut act = None;
-        card_frame().show(ui, |ui| {
-            ui.set_width(ui.available_width());
-
-            // Progress: three rails that fill with ice.
-            ui.horizontal(|ui| {
-                let w = (ui.available_width() - 60.0 - 2.0 * 6.0) / 3.0;
-                for i in 0..3 {
-                    let (r, _) = ui.allocate_exact_size(vec2(w, 4.0), Sense::hover());
-                    let t = ui.ctx().animate_value_with_time(
-                        Id::unique(("welcome-rail", i)),
-                        if i <= step { 1.0 } else { 0.0 },
-                        motion(0.3),
-                    );
-                    let p = ui.painter();
-                    p.rect_filled(r, CornerRadius::same(2), LINE);
-                    let mut fill = r;
-                    fill.set_width(r.width() * t);
-                    p.rect_filled(fill, CornerRadius::same(2), ICE);
-                }
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    readout(ui, &format!("{} / 3", step + 1));
-                });
-            });
-            ui.add_space(16.0);
-
-            // Each step slides in from the right.
-            let age = (now - self.welcome_since.max(self.panel_since)) as f32;
-            let t = arrival(ui, age, motion(0.28));
-            ui.horizontal(|ui| {
-                ui.add_space((1.0 - t) * 18.0);
-                ui.vertical(|ui| {
-                    ui.multiply_opacity(t);
-                    match step {
-                        0 => self.welcome_key(ui),
-                        1 => welcome_pilot(ui),
-                        _ => welcome_preview(ui),
-                    }
-                });
-            });
-
-            ui.add_space(16.0);
-            ui.horizontal(|ui| match step {
-                0 => {
-                    let ready = self.has_key();
-                    let next = if ready {
-                        button(ui, "Next", ButtonStyle::Primary)
-                    } else {
-                        button(ui, "Next", ButtonStyle::Secondary)
-                    };
-                    if next.clicked() {
-                        act = Some(Act::Next);
-                    }
-                    if !ready {
-                        readout(ui, "you can add the key later in Settings");
-                    }
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if small_button(ui, "Skip the welcome", ButtonStyle::Ghost).clicked() {
-                            act = Some(Act::Finish);
-                        }
-                    });
-                }
-                1 => {
-                    if button(ui, "Next", ButtonStyle::Primary).clicked() {
-                        act = Some(Act::Next);
-                    }
-                    if button(ui, "Back", ButtonStyle::Ghost).clicked() {
-                        act = Some(Act::Back);
-                    }
-                }
-                _ => {
-                    if button(ui, "Try a preview", ButtonStyle::Primary)
-                        .on_hover_text("Plans the sample task and shows it. Nothing is touched.")
-                        .clicked()
-                    {
-                        act = Some(Act::TryPreview);
-                    }
-                    if button(ui, "Done", ButtonStyle::Ghost).clicked() {
-                        act = Some(Act::Finish);
-                    }
-                    if button(ui, "Back", ButtonStyle::Ghost).clicked() {
-                        act = Some(Act::Back);
-                    }
-                }
-            });
-        });
-
-        let ctx = ui.ctx().clone();
-        match act {
-            Some(Act::Next) => {
-                self.welcome_step = (step + 1).min(2);
-                self.welcome_since = now;
+        for (i, name) in STEPS.iter().enumerate() {
+            if step_item(ui, i, name, self.welcome.step).clicked() {
+                self.welcome.go(i, now);
             }
-            Some(Act::Back) => {
-                self.welcome_step = step.saturating_sub(1);
-                self.welcome_since = now;
-            }
-            Some(Act::Finish) => {
-                self.finish_welcome(now);
-            }
-            Some(Act::TryPreview) => {
-                self.finish_welcome(now);
+        }
+        ui.with_layout(Layout::bottom_up(Align::LEFT), |ui| {
+            small_button(ui, "Skip the welcome", ButtonStyle::Ghost).clicked()
+        })
+        .inner
+    }
+
+    pub(super) fn welcome(&mut self, ui: &mut Ui, rect: Rect) {
+        let now = ui.input(|i| i.time);
+        let step = self.welcome.step;
+        let (top, foot) = rect.split_top_bottom_at_y(rect.bottom() - 34.0);
+
+        // Each step slides in from the right.
+        let t = arrival(ui, (now - self.welcome.since) as f32, motion(0.28));
+        let shifted = top.translate(vec2((1.0 - t) * 18.0, 0.0));
+        let mut page = child(ui, shifted, Layout::top_down(Align::LEFT));
+        page.multiply_opacity(t);
+        page.spacing_mut().item_spacing.y = 8.0;
+        picture(&mut page, step);
+        page.add_space(12.0);
+        match step {
+            0 => self.welcome_model(&mut page),
+            1 => welcome_charge(&mut page),
+            2 => self.welcome_voice(&mut page),
+            _ => welcome_preview(&mut page),
+        }
+
+        let mut foot = child(ui, foot, Layout::right_to_left(Align::Center));
+        let last = step + 1 == STEPS.len();
+        let next = if last { "Try a preview" } else { "Next" };
+        if button(&mut foot, next, ButtonStyle::Primary).clicked() {
+            if last {
                 self.settings.live = false;
-                self.settings.save();
+                self.close_window();
+                self.notice = None;
                 self.task = SAMPLE.into();
                 self.typed = SAMPLE.into();
-                self.start(&ctx);
+                self.start(&foot.ctx().clone());
+            } else {
+                self.welcome.go(step + 1, now);
             }
-            None => {}
+        }
+        if last && button(&mut foot, "Done", ButtonStyle::Ghost).clicked() {
+            self.close_window();
+        }
+        if step > 0 && button(&mut foot, "Back", ButtonStyle::Ghost).clicked() {
+            self.welcome.go(step - 1, now);
+        }
+        if step == 0 && !self.has_key() {
+            note(&mut foot, "You can add the key later, in Settings.", false);
         }
     }
 
-    fn finish_welcome(&mut self, now: f64) {
-        self.settings.onboarded = true;
-        self.settings.save();
-        self.welcome_step = 0;
-        let next = if self.has_key() {
-            Panel::None
-        } else {
-            Panel::Settings
-        };
-        self.set_panel(now, next);
-        self.focus_task = true;
+    /// After the welcome everything is on the Island: it says how to start.
+    pub(super) fn point_at_island(&mut self) {
+        let how = if self.hears() { "say" } else { "type" };
+        let words = format!("Press {} and {how} what to do", self.shortcut.label());
+        self.notify(Tone::Volt, words, self.ctx.input(|i| i.time) + 8.0);
     }
 
-    fn welcome_key(&mut self, ui: &mut Ui) {
-        ui.label(
-            egui::RichText::new("LET IT FLY.")
-                .font(display_font(19.0))
-                .color(INK),
-        );
-        ui.add_space(4.0);
+    fn welcome_model(&mut self, ui: &mut Ui) {
+        title(ui, "Let it fly.");
         body(
             ui,
-            "Wingmode does tasks on this PC for you: it reads the screen, plans each step with \
-             Claude and moves the mouse and keyboard. First, a Claude API key.",
+            "Say what to do, and Wingmode does it on this PC: it reads the screen, asks a model \
+             for the next step and moves the mouse and keyboard. Which model should fly?",
         );
-        ui.add_space(12.0);
+        ui.add_space(6.0);
+        self.provider_switch(ui);
+        ui.add_space(4.0);
         self.key_section(ui);
+        if self.settings.provider == "local" {
+            note(
+                ui,
+                "Nothing leaves this PC. Pick the model in Settings, Model.",
+                false,
+            );
+        }
+    }
+
+    fn welcome_voice(&mut self, ui: &mut Ui) {
+        title(ui, "Just say it.");
+        body(
+            ui,
+            "Press the keys in any app and say what to do. Tap them to talk hands-free, or hold \
+             them while you speak. A tap on the Island does the same.",
+        );
+        ui.add_space(4.0);
+        keycaps(ui, &self.shortcut.label());
+        ui.add_space(8.0);
+        caption(ui, "Speech to text, on this PC");
+        self.hearing_row(ui);
+        if !self.hears() {
+            note(
+                ui,
+                "It downloads while you go on. Typing always works.",
+                false,
+            );
+        }
     }
 }
 
-fn welcome_pilot(ui: &mut Ui) {
-    ui.label(
-        egui::RichText::new("YOU ARE THE PILOT.")
-            .font(display_font(19.0))
-            .color(INK),
-    );
-    ui.add_space(4.0);
+fn welcome_charge(ui: &mut Ui) {
+    title(ui, "You stay in charge.");
     body(
         ui,
-        "Wingmode flies only while you let it. Three things to know:",
+        "Before anything permanent Wingmode stops and asks. Only your own click or key press \
+         counts as a yes.",
     );
-    ui.add_space(12.0);
-    let item = |ui: &mut Ui, key: &str, title: &str, words: &str| {
+    ui.add_space(8.0);
+    for (key, name, words) in [
+        (
+            "Esc+Esc",
+            "Press Esc twice to take over",
+            "Anywhere, at any moment. Wingmode lets go at once.",
+        ),
+        (
+            "Mouse",
+            "Look around freely",
+            "Moving the mouse does not stop a flight.",
+        ),
+    ] {
         ui.horizontal_top(|ui| {
-            ui.allocate_ui_with_layout(
-                vec2(110.0, 24.0),
-                Layout::left_to_right(Align::Center),
-                |ui| kbd(ui, key),
-            );
+            let left = ui.cursor().left();
+            keycaps(ui, key);
+            // The words of both start at the same place.
+            ui.add_space(left + 84.0 - ui.cursor().left());
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 2.0;
-                ui.label(egui::RichText::new(title).font(sans_bold(14.0)).color(INK));
+                ui.label(egui::RichText::new(name).font(sans_bold(14.0)).color(INK));
                 ui.label(egui::RichText::new(words).font(sans(13.0)).color(INK_MUTED));
             });
         });
-        ui.add_space(8.0);
-    };
-    item(
-        ui,
-        "Esc Esc",
-        "Press Esc twice to take over",
-        "Anywhere, at any moment. Wingmode lets go at once and says: You have control.",
-    );
-    item(
-        ui,
-        "Mouse",
-        "Look around freely",
-        "Moving the mouse does not stop the flight.",
-    );
-    item(
-        ui,
-        "Your OK",
-        "It holds before anything permanent",
-        "Sending, paying, deleting or running a command waits for your own click.",
-    );
-    // The three calls, as they look on screen.
-    ui.add_space(2.0);
-    ui.horizontal(|ui| {
-        badge(ui, BadgeKind::Agent);
-        badge(ui, BadgeKind::You);
-        badge(ui, BadgeKind::Hold);
-    });
+        ui.add_space(4.0);
+    }
 }
 
 fn welcome_preview(ui: &mut Ui) {
-    ui.label(
-        egui::RichText::new("START WITH A PREVIEW.")
-            .font(display_font(19.0))
-            .color(INK),
-    );
-    ui.add_space(4.0);
+    title(ui, "Start with a preview.");
     body(
         ui,
-        "Preview plans the first step and shows it, touching nothing. When the plan looks right, \
-         press Run it, or switch the bar to Fly.",
+        "A preview plans the first step and shows it, and touches nothing. When the plan looks \
+         right, press Run it. This one asks:",
     );
-    ui.add_space(12.0);
-    egui::Frame::new()
-        .fill(SURFACE_300)
-        .stroke(Stroke::new(1.0, LINE))
-        .corner_radius(CornerRadius::same(12))
-        .inner_margin(egui::Margin::symmetric(14, 12))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            section_caption(ui, "Try this", INK_MUTED);
-            ui.add_space(2.0);
-            ui.label(egui::RichText::new(SAMPLE).font(sans(15.0)).color(INK));
-        });
-    ui.add_space(8.0);
-    readout(ui, "Ctrl Space opens Wingmode from anywhere, any time.");
+    ui.add_space(4.0);
+    ui.label(egui::RichText::new(SAMPLE).font(sans_bold(15.0)).color(INK));
+}
+
+/// A step in the list: its number, or a check once it is behind.
+fn step_item(ui: &mut Ui, i: usize, name: &str, now: usize) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::click());
+    let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+    name_it(&resp, egui::Role::Button, name);
+    let here = i == now;
+    let lit = here || resp.hovered();
+    let p = ui.painter();
+    let c = Pos2::new(rect.left() + 16.0, rect.center().y);
+    if i < now {
+        p.circle_filled(c, 10.0, alpha(OK, 0.14));
+        check(p, c, OK);
+    } else {
+        let (fill, ink) = if here {
+            (INK, ON_INK)
+        } else {
+            (alpha(INK, 0.08), INK_MUTED)
+        };
+        p.circle_filled(c, 10.0, fill);
+        let number = (i + 1).to_string();
+        p.text(c, egui::Align2::CENTER_CENTER, number, sans_bold(11.5), ink);
+    }
+    p.text(
+        Pos2::new(rect.left() + 36.0, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        name,
+        if here { sans_bold(13.0) } else { sans(13.0) },
+        if lit { INK } else { INK_MUTED },
+    );
+    focus_ring(ui, &resp, rect, 10);
+    resp
+}
+
+/// The Island at that moment, on a piece of screen.
+fn picture(ui: &mut Ui, step: usize) {
+    let view = match step {
+        0 => IslandView::Fly {
+            step: "Find Marta's message".into(),
+            count: "3 · 6s".into(),
+            actions: 4,
+            progress: 0.4,
+            caption: None,
+            steps: FlySteps::default(),
+            passthrough: false,
+            speaking: false,
+        },
+        1 => IslandView::Hold {
+            kicker: "Needs your OK".into(),
+            meta: "Clicks “Send” · Outlook".into(),
+            question: "Send this reply to Marta?".into(),
+            lit: None,
+            verb: RiskClass::Send.verb().into(),
+            danger: false,
+            settled: true,
+            reply: String::new(),
+            listening: false,
+            level: 0.0,
+            hint: "Enter to approve · Esc to skip".into(),
+            countdown: 0.8,
+            speaking: false,
+        },
+        2 => IslandView::Listen {
+            said: "Reply to Marta that Friday works".into(),
+            tentative: 0,
+            label: ListenLabel::Listening,
+            level: 0.6,
+        },
+        _ => IslandView::Result {
+            tone: ResultTone::Preview,
+            lead: "Preview".into(),
+            meta: "1 step · 1.2s".into(),
+            message: "Nothing was touched yet.".into(),
+            lit: None,
+            primary: Some("Run it".into()),
+            show_trace: false,
+            trace: Vec::new(),
+            copied: false,
+            follow: None,
+            speaking: false,
+        },
+    };
+    let (_, tall, _) = wingmode_overlay::island::island_target(&view, false);
+    let size = vec2(ui.available_width(), tall.max(96.0) + 44.0);
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    let p = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+    p.rect_filled(rect, CornerRadius::same(16), SKY);
+    if step == 0 {
+        screen_frame(&p, rect.shrink(12.0));
+    }
+    island_picture(ui, &p, &view, rect.center() - vec2(0.0, tall / 2.0));
+}
+
+/// The brackets in the corners of the screen while Wingmode flies.
+fn screen_frame(p: &egui::Painter, r: Rect) {
+    for (c, dx, dy) in [
+        (r.left_top(), 1.0, 1.0),
+        (r.right_top(), -1.0, 1.0),
+        (r.left_bottom(), 1.0, -1.0),
+        (r.right_bottom(), -1.0, -1.0),
+    ] {
+        let arm = 14.0;
+        let points = vec![c + vec2(dx * arm, 0.0), c, c + vec2(0.0, dy * arm)];
+        p.add(egui::Shape::line(
+            points.clone(),
+            Stroke::new(4.6, SURFACE_100),
+        ));
+        p.add(egui::Shape::line(points, Stroke::new(2.2, VOLT)));
+    }
 }
