@@ -1,5 +1,7 @@
 //! Windows input through `SendInput`. Every event carries [`crate::INJECTED_TAG`].
 
+mod clipboard;
+mod controls;
 pub mod hooks;
 pub mod launch;
 
@@ -426,6 +428,27 @@ impl Injector for SendInputInjector {
             }
         }
         Ok(Some(title))
+    }
+
+    fn paste_text(&mut self, text: &str) -> Result<bool> {
+        stop_if_taken()?;
+        let Some(paste) = clipboard::Paste::prepare(text) else {
+            return Ok(false);
+        };
+        let sent = self.key(&Chord::new(vec![Modifier::Ctrl], Key::Char('v')));
+        paste.finish();
+        sent.map(|()| true)
+    }
+
+    fn open(&mut self, what: &str) -> Result<Option<String>> {
+        stop_if_taken()?;
+        // As in `focus_window`: the last process to receive input may hand the front to the
+        // app it starts.
+        send(&[
+            key_event(VK_UNASSIGNED, false),
+            key_event(VK_UNASSIGNED, true),
+        ])?;
+        launch::open(what)
     }
 
     fn release_all(&mut self) -> Result<()> {
