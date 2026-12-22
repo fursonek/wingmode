@@ -49,10 +49,16 @@ impl PhysicalPress {
     }
 }
 
-/// The newest physical press at or after `since`, while a [`Handover`] is active.
+/// How long ago the press behind an answer may be. A yes that some other program clicked must
+/// not pass because the person typed something else a while earlier.
+#[cfg(windows)]
+const JUST_NOW: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// The newest physical press at or after `since` and made just now, while a [`Handover`] is
+/// active: the press that answers a hold.
 #[cfg(windows)]
 pub fn physical_press_since(since: std::time::Instant) -> Option<PhysicalPress> {
-    win::hooks::last_press().filter(|p| p.at() >= since)
+    win::hooks::last_press().filter(|p| p.at() >= since && p.at().elapsed() <= JUST_NOW)
 }
 
 /// Without the hooks there is no proof of a physical press.
