@@ -399,7 +399,8 @@ impl Injector for SendInputInjector {
         use windows::Win32::System::Threading::GetCurrentProcessId;
         use windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
 
-        let needle = query.trim().to_lowercase();
+        let needle = wingmode_core::strip_format_chars(query);
+        let needle = needle.trim().to_lowercase();
         if needle.is_empty() {
             return Ok(None);
         }
@@ -407,6 +408,7 @@ impl Injector for SendInputInjector {
             needle: String,
             own_pid: u32,
             found: Option<(HWND, String)>,
+            elsewhere: Option<(HWND, String)>,
         }
         unsafe extern "system" fn visit(hwnd: HWND, lparam: LPARAM) -> BOOL {
             // SAFETY: `lparam` is the `&mut Search` passed to EnumWindows below, alive for
@@ -427,8 +429,17 @@ impl Injector for SendInputInjector {
                 if n <= 0 {
                     return BOOL(1);
                 }
+                // Edge writes "Microsoft Edge" with an invisible character in it, which nobody
+                // who asks for the window knows.
                 let title = String::from_utf16_lossy(&buf[..n as usize]);
-                if title.to_lowercase().contains(&search.needle) {
+                let title = wingmode_core::strip_format_chars(&title);
+                if !title.to_lowercase().contains(&search.needle) || process_name(pid) == OWN_APP {
+                    return BOOL(1);
+                }
+                // One on another desktop will do when there is none on this one.
+                if cloaked(hwnd) {
+                    search.elsewhere.get_or_insert((hwnd, title));
+                } else {
                     search.found = Some((hwnd, title));
                     return BOOL(0);
                 }
@@ -441,11 +452,12 @@ impl Injector for SendInputInjector {
             needle,
             own_pid,
             found: None,
+            elsewhere: None,
         };
         // SAFETY: the callback only dereferences `lparam` as the `Search` we pass, which
         // outlives the call. EnumWindows reports an error when the callback stops early.
         let _ = unsafe { EnumWindows(Some(visit), LPARAM(&mut search as *mut Search as isize)) };
-        let Some((hwnd, title)) = search.found else {
+        let Some((hwnd, title)) = search.found.or(search.elsewhere) else {
             return Ok(None);
         };
         // A tagged tap makes this process the last to receive input, which Windows requires
