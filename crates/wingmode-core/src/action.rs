@@ -157,6 +157,8 @@ pub enum Action {
     },
     /// Bring a window forward by title or app name.
     Focus(String),
+    /// Start an installed app by name, or open an `https://` address in the default browser.
+    Open(String),
     Wait {
         ms: u32,
     },
@@ -196,6 +198,7 @@ impl Action {
                 | Action::Scroll { .. }
                 | Action::Drag { .. }
                 | Action::Focus(_)
+                | Action::Open(_)
         )
     }
 }
@@ -322,6 +325,10 @@ impl fmt::Display for Action {
             Action::Focus(name) => {
                 f.write_str("focus ")?;
                 write_quoted(f, name)
+            }
+            Action::Open(what) => {
+                f.write_str("open ")?;
+                write_quoted(f, what)
             }
             Action::Wait { ms } => write!(f, "wait {ms}ms"),
             Action::Waypoint(text) => {
