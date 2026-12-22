@@ -201,6 +201,72 @@ impl UiSnapshot {
     }
 }
 
+/// A window on the desktop.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WindowInfo {
+    /// Executable, lowercase.
+    pub app: String,
+    pub title: String,
+    /// The window in front.
+    pub front: bool,
+    pub minimized: bool,
+    /// Physical pixels on the virtual desktop, for keeping private windows out of screenshots.
+    pub bounds: Rect,
+    /// A dialog, a palette, a menu, the taskbar: not a window to switch to, so the model does
+    /// not hear of it. A private app's are blacked out all the same.
+    pub minor: bool,
+    /// What is behind it may show through, so it does not cover a private window.
+    pub see_through: bool,
+    /// The rules keep Wingmode out of it.
+    pub private: bool,
+    /// The platform's own number for it.
+    #[serde(skip)]
+    pub handle: isize,
+}
+
+/// The parts of private windows that show on screen, to black out: each private window less
+/// what the windows in front of it cover. `windows` is front first.
+pub fn hidden_parts(windows: &[WindowInfo]) -> Vec<Rect> {
+    let mut out = Vec::new();
+    let mut in_front: Vec<Rect> = Vec::new();
+    for w in windows.iter().filter(|w| !w.minimized) {
+        if w.private {
+            let mut parts = vec![w.bounds];
+            for f in &in_front {
+                parts = parts.iter().flat_map(|p| p.minus(f)).collect();
+            }
+            out.extend(parts);
+        } else if !w.minor && !w.see_through {
+            in_front.push(w.bounds);
+        }
+    }
+    out
+}
+
+/// Most windows listed to the model.
+const MAX_WINDOWS: usize = 15;
+
+/// The open windows as one line each, front first, for the model. A private one is listed
+/// without its title.
+pub fn windows_text(windows: &[WindowInfo]) -> String {
+    let mut s = String::new();
+    for w in windows.iter().filter(|w| !w.minor).take(MAX_WINDOWS) {
+        if w.private {
+            let _ = write!(s, "- {} (private: you cannot see or use it)", w.app);
+        } else {
+            let _ = write!(s, "- {} \"{}\"", w.app, clip(&w.title));
+        }
+        if w.front {
+            s.push_str(" (in front)");
+        }
+        if w.minimized {
+            s.push_str(" (minimized)");
+        }
+        s.push('\n');
+    }
+    s
+}
+
 /// A source of accessibility snapshots for the foreground window.
 pub trait UiTree {
     fn snapshot(&mut self, budget: Duration) -> Result<UiSnapshot>;
