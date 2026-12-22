@@ -320,6 +320,8 @@ fn keys_that_run_code_ask() {
     let mut code = Context::new("code.exe", "main.py - Visual Studio Code");
     code.focused = el("edit", "Type the name of a command to run.");
     assert_eq!(fresh(&types(">Tasks: Run Task\n"), &code), RiskClass::Run);
+    let file = types(">Python: Run Python File\n");
+    assert_eq!(fresh(&file, &code), RiskClass::Run);
     assert_eq!(fresh(&types(">Format Document\n"), &code), RiskClass::Safe);
 }
 

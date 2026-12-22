@@ -6,7 +6,7 @@ use crate::commands::UNSEEN;
 use crate::context::{Context, Element};
 use crate::lists::{CODE_APPS, EDITORS, NOTEBOOK_HOSTS, PALETTE_WORDS};
 use crate::risk::Assessment;
-use crate::words::{names, norm};
+use crate::words::{mentions, norm};
 
 /// A notebook, in a browser or an editor: Enter with a modifier runs the cell.
 fn is_notebook(ctx: &Context) -> bool {
@@ -67,5 +67,5 @@ pub(crate) fn runs_from_palette(e: &Element, line: Option<&str>, ctx: &Context) 
     ctx.app_in(EDITORS)
         && e.is_field()
         && (line.starts_with('>') || e.name_has(&["command"]))
-        && names(line, PALETTE_WORDS).is_some()
+        && mentions(line, PALETTE_WORDS).is_some()
 }
