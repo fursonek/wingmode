@@ -1,115 +1,329 @@
-//! A thin client for OpenAI-compatible chat completions: OpenAI, OpenRouter, Gemini's
-//! compatible endpoint, Ollama, llama.cpp `llama-server`, LM Studio, vLLM.
+//! A client for OpenAI-compatible chat completions: OpenAI, OpenRouter, Gemini's compatible
+//! endpoint, Ollama, llama.cpp `llama-server`, LM Studio, vLLM.
+//!
+//! These servers agree on the outline and differ in the details (`max_tokens` or
+//! `max_completion_tokens`, whether `temperature` or `reasoning_effort` is allowed). The client
+//! starts with what is right for the address, and when a server names a field it does not take,
+//! drops that field and asks again.
 
+use std::sync::Mutex;
 use std::time::Duration;
 
 use base64::Engine as _;
 use serde_json::{Value, json};
-use wingmode_core::{Error, PlanReply, PlanRequest, Provider, Result, Usage};
+use wingmode_core::{
+    Error, PlanReply, PlanRequest, Provider, Result, ServiceError, Trouble, Usage,
+};
+
+use crate::catalog::{is_local, points_in_thousandths};
+use crate::lines::{Lines, answer};
+
+/// Reasoning counts against the reply's limit, so a model that thinks gets at least this much.
+const MIN_THINKING_TOKENS: u32 = 4096;
 
 #[derive(Debug, Clone)]
 pub struct OpenAiCompatConfig {
+    /// The service's name, for messages to the person.
+    pub name: String,
     /// For example `https://api.openai.com/v1` or `http://localhost:11434/v1`.
     pub base_url: String,
     /// Optional for local servers.
     pub api_key: Option<String>,
     pub model: String,
+    /// `low`, `medium` or `high`, for models that think.
+    pub effort: String,
     pub timeout: Duration,
 }
 
-impl OpenAiCompatConfig {
-    /// Reads `WINGMODE_BASE_URL`, `WINGMODE_MODEL` and optionally `WINGMODE_API_KEY`.
-    pub fn from_env() -> Result<Self> {
-        Self::from_env_with_key(None)
+/// `WINGMODE_TIMEOUT_SECS`, for slow models.
+pub fn timeout_from_env() -> Option<Duration> {
+    std::env::var("WINGMODE_TIMEOUT_SECS")
+        .ok()
+        .and_then(|s| s.trim().parse::<u64>().ok())
+        .filter(|s| *s > 0)
+        .map(Duration::from_secs)
+}
+
+/// What to call a service known only by its address.
+pub fn host_name(url: &str) -> String {
+    let rest = url.split_once("://").map_or(url, |(_, r)| r);
+    rest.split('/').next().unwrap_or(rest).to_string()
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Effort {
+    None,
+    /// `reasoning_effort: "low"`
+    Flat,
+    /// `reasoning: {"effort": "low"}`
+    Nested,
+}
+
+/// Which optional fields go into a request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Shape {
+    /// `max_completion_tokens` instead of `max_tokens`.
+    completion_tokens: bool,
+    temperature: bool,
+    effort: Effort,
+    /// Ask for the screenshot to be read at its own size.
+    detail: bool,
+    /// Ask for the token count at the end of a stream.
+    stream_usage: bool,
+}
+
+impl Shape {
+    /// What each service documents.
+    fn for_url(url: &str) -> Self {
+        let base = Self {
+            completion_tokens: false,
+            temperature: false,
+            effort: Effort::Flat,
+            detail: false,
+            stream_usage: true,
+        };
+        if url.contains("api.openai.com") {
+            Self {
+                completion_tokens: true,
+                detail: true,
+                ..base
+            }
+        } else if url.contains("openrouter.ai") {
+            Self {
+                effort: Effort::Nested,
+                ..base
+            }
+        } else if url.contains("googleapis.com") {
+            base
+        } else {
+            Self {
+                temperature: true,
+                ..base
+            }
+        }
     }
 
-    /// As [`Self::from_env`], with `stored_key` (from the credential store) used when
-    /// `WINGMODE_API_KEY` is not set.
-    pub fn from_env_with_key(stored_key: Option<String>) -> Result<Self> {
-        let get = |k: &str| std::env::var(k).ok().filter(|v| !v.trim().is_empty());
-        let base_url = get("WINGMODE_BASE_URL").ok_or_else(|| {
-            Error::Other(
-                "WINGMODE_BASE_URL is not set. Set it to an OpenAI-compatible endpoint, \
-                 e.g. https://api.openai.com/v1 or http://localhost:11434/v1"
-                    .into(),
-            )
-        })?;
-        let model = get("WINGMODE_MODEL").ok_or_else(|| {
-            Error::Other("WINGMODE_MODEL is not set. Set it to a vision-capable model id.".into())
-        })?;
-        let api_key = get("WINGMODE_API_KEY").or(stored_key);
-        let is_local = base_url.contains("localhost")
-            || base_url.contains("127.0.0.1")
-            || base_url.contains("[::1]");
-        if api_key.is_none() && !is_local {
-            return Err(Error::Other(
-                "no API key: run `wingmode key set openai`, or set WINGMODE_API_KEY. \
-                 It is needed for any non-local endpoint."
-                    .into(),
-            ));
+    /// The shape without the field that `complaint` (a 400's body) is about, or `None` when it
+    /// is about something else. Every answer has fewer fields left to drop, so asking again ends.
+    fn without(mut self, complaint: &str) -> Option<Self> {
+        let c = complaint.to_ascii_lowercase();
+        if !self.completion_tokens && c.contains("max_completion_tokens") {
+            self.completion_tokens = true;
+        } else if self.temperature && c.contains("temperature") {
+            self.temperature = false;
+        } else if self.effort != Effort::None
+            && ["reasoning", "thinking", "effort"]
+                .iter()
+                .any(|w| c.contains(w))
+        {
+            self.effort = Effort::None;
+        } else if self.detail && c.contains("detail") {
+            self.detail = false;
+        } else if self.stream_usage && c.contains("stream_options") {
+            self.stream_usage = false;
+        } else {
+            return None;
         }
-        let timeout = get("WINGMODE_TIMEOUT_SECS")
-            .and_then(|s| s.parse::<u64>().ok())
-            .map(Duration::from_secs)
-            .unwrap_or(Duration::from_secs(45));
-        Ok(Self {
-            base_url,
-            api_key,
-            model,
-            timeout,
-        })
+        Some(self)
     }
 }
 
 pub struct OpenAiCompat {
     cfg: OpenAiCompatConfig,
     client: reqwest::Client,
+    local: bool,
+    shape: Mutex<Shape>,
 }
 
 impl OpenAiCompat {
-    pub fn new(cfg: OpenAiCompatConfig) -> Result<Self> {
+    pub fn new(mut cfg: OpenAiCompatConfig) -> Result<Self> {
+        cfg.base_url = cfg.base_url.trim().trim_end_matches('/').to_string();
         let client = reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(12))
-            .timeout(cfg.timeout)
+            // A streamed reply may run long; what matters is that bytes keep coming. The idle
+            // limit catches a stalled server, the overall cap a runaway one.
+            .read_timeout(cfg.timeout)
+            .timeout(cfg.timeout * 4)
             .pool_idle_timeout(Duration::from_secs(90))
+            // Pictures of the screen go to the address the person chose and nowhere else.
+            .redirect(reqwest::redirect::Policy::none())
             .user_agent(concat!("wingmode/", env!("CARGO_PKG_VERSION")))
             .build()
             .map_err(|e| Error::Model(e.to_string()))?;
-        Ok(Self { cfg, client })
+        Ok(Self {
+            local: is_local(&cfg.base_url),
+            shape: Mutex::new(Shape::for_url(&cfg.base_url)),
+            cfg,
+            client,
+        })
     }
 
     pub fn model(&self) -> &str {
         &self.cfg.model
     }
 
-    fn body(&self, req: &PlanRequest, stream: bool) -> Value {
-        let mut content = vec![json!({ "type": "text", "text": req.user })];
+    pub fn name(&self) -> &str {
+        &self.cfg.name
+    }
+
+    pub fn base_url(&self) -> &str {
+        &self.cfg.base_url
+    }
+
+    fn shape(&self) -> Shape {
+        *self.shape.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn body(&self, req: &PlanRequest, stream: bool, shape: Shape) -> Value {
+        // The screenshot first: the task text after it is read with the picture in view.
+        let mut content = Vec::with_capacity(2);
         if let Some(jpeg) = &req.image_jpeg {
             let b64 = base64::engine::general_purpose::STANDARD.encode(jpeg);
-            content.push(json!({
-                "type": "image_url",
-                "image_url": { "url": format!("data:image/jpeg;base64,{b64}") }
-            }));
+            let mut url = json!({ "url": format!("data:image/jpeg;base64,{b64}") });
+            if shape.detail {
+                // A picture the service shrinks moves every point the model gives.
+                url["detail"] = json!("original");
+            }
+            content.push(json!({ "type": "image_url", "image_url": url }));
         }
+        content.push(json!({ "type": "text", "text": req.user }));
         let mut body = json!({
             "model": self.cfg.model,
-            "max_tokens": req.max_tokens,
-            "temperature": 0,
             "messages": [
                 { "role": "system", "content": req.system },
                 { "role": "user", "content": content }
             ]
         });
+        let limit = match shape.effort {
+            Effort::None => req.max_tokens,
+            Effort::Flat | Effort::Nested => req.max_tokens.max(MIN_THINKING_TOKENS),
+        };
+        let field = if shape.completion_tokens {
+            "max_completion_tokens"
+        } else {
+            "max_tokens"
+        };
+        body[field] = json!(limit);
+        if shape.temperature {
+            body["temperature"] = json!(0);
+        }
+        // A model on the person's own computer is quickest when it does not think first.
+        let effort = match self.cfg.effort.as_str() {
+            "" | "low" if self.local => "none",
+            "" => "low",
+            e => e,
+        };
+        match shape.effort {
+            Effort::None => {}
+            Effort::Flat => body["reasoning_effort"] = json!(effort),
+            Effort::Nested => body["reasoning"] = json!({ "effort": effort }),
+        }
         if stream {
             body["stream"] = json!(true);
-            body["stream_options"] = json!({ "include_usage": true });
+            if shape.stream_usage {
+                body["stream_options"] = json!({ "include_usage": true });
+            }
         }
         body
+    }
+
+    /// Sends the request, dropping fields the server does not take, and returns its answer or
+    /// what went wrong.
+    async fn send(&self, req: &PlanRequest, stream: bool) -> Result<reqwest::Response> {
+        let url = format!("{}/chat/completions", self.cfg.base_url);
+        loop {
+            let shape = self.shape();
+            let mut http = self.client.post(&url).json(&self.body(req, stream, shape));
+            if let Some(key) = &self.cfg.api_key {
+                http = http.bearer_auth(key);
+            }
+            let resp = http.send().await.map_err(|e| self.network(e))?;
+            let status = resp.status();
+            if status.is_success() {
+                return Ok(resp);
+            }
+            let text = resp.text().await.unwrap_or_default();
+            if matches!(status.as_u16(), 400 | 422)
+                && let Some(less) = shape.without(&text)
+            {
+                tracing::debug!(?less, "the server does not take a field, asking without it");
+                *self.shape.lock().unwrap_or_else(|e| e.into_inner()) = less;
+                continue;
+            }
+            return Err(self.refusal(status.as_u16(), &text).into());
+        }
+    }
+
+    fn network(&self, e: reqwest::Error) -> Error {
+        // Without the address: a key can hide in one, and it says nothing to the person.
+        let e = e.without_url();
+        let trouble = ServiceError::new(&self.cfg.name, Trouble::Unreachable, chain(&e));
+        if !self.local {
+            return trouble.into();
+        }
+        let at = &self.cfg.base_url;
+        trouble
+            .say(if e.is_timeout() {
+                format!("The model at {at} took too long to answer. Try a smaller model.")
+            } else {
+                format!(
+                    "Nothing answers at {at}. Start Ollama (or your model server) and try again."
+                )
+            })
+            .into()
+    }
+
+    /// What an error status means.
+    fn refusal(&self, status: u16, body: &str) -> ServiceError {
+        let said = error_message(body);
+        let l = body.to_ascii_lowercase();
+        let has = |words: &[&str]| words.iter().any(|w| l.contains(w));
+        let blind = has(&["image", "vision", "multimodal", "mmproj"])
+            && has(&[
+                "support",
+                "not allowed",
+                "unsupported",
+                "invalid content type",
+            ]);
+        let trouble = match status {
+            401 | 403 if has(&["quota", "billing"]) => Trouble::Credit,
+            401 | 403 => Trouble::Key,
+            400 if has(&["api key not valid", "api_key_invalid", "invalid api key"]) => {
+                Trouble::Key
+            }
+            402 => Trouble::Credit,
+            429 if has(&["insufficient_quota", "billing", "credit"]) => Trouble::Credit,
+            429 => Trouble::RateLimit,
+            404 => Trouble::Model,
+            400 | 422 | 500 if blind => Trouble::Model,
+            408 | 409 | 425 | 500..=599 => Trouble::Busy,
+            _ => Trouble::Rejected,
+        };
+        let detail = format!("HTTP {status}: {said}");
+        let e = ServiceError::new(&self.cfg.name, trouble, &detail);
+        let (name, model) = (&self.cfg.name, &self.cfg.model);
+        match trouble {
+            Trouble::Model if blind => e.say(format!(
+                "{model} cannot see pictures. Pick a model with vision in Settings."
+            )),
+            Trouble::Model if self.local => e.say(format!(
+                "{model} is not on this computer yet. Run `ollama pull {model}`, then try again."
+            )),
+            Trouble::Model => e.say(format!(
+                "{name} has no model called {model} for this key. Pick another in Settings."
+            )),
+            Trouble::Rejected => e.say(format!("{name} did not accept the request: {said}")),
+            _ => e,
+        }
     }
 
     fn parse_reply(&self, text: &str) -> Result<PlanReply> {
         let v: Value = serde_json::from_str(text)
             .map_err(|e| Error::Model(format!("reply is not JSON: {e}")))?;
+        // OpenRouter reports some failures inside a 200.
+        if let Some(e) = v.get("error").filter(|e| !e.is_null()) {
+            return Err(self.error_inside(e));
+        }
         let text = reply_text(&v)
             .ok_or_else(|| Error::Model("reply has no choices[0].message.content".into()))?;
         let usage = parse_usage(&v);
@@ -118,49 +332,118 @@ impl OpenAiCompat {
             output = usage.output_tokens,
             "plan reply"
         );
-        Ok(PlanReply { text, usage })
+        Ok(PlanReply {
+            text: answer(&text),
+            usage,
+        })
     }
+
+    /// An error object that came inside a successful response.
+    fn error_inside(&self, e: &Value) -> Error {
+        let code = e
+            .get("code")
+            .and_then(|c| c.as_u64().or_else(|| c.as_str()?.parse().ok()))
+            .filter(|c| (400..600).contains(c))
+            .unwrap_or(500) as u16;
+        self.refusal(code, &json!({ "error": e }).to_string())
+            .into()
+    }
+
+    /// Asks the service whether the key and the model work, with the smallest question there is.
+    pub async fn test_key(&self) -> Result<()> {
+        let req = PlanRequest {
+            system: "Reply with: done".into(),
+            user: "ping".into(),
+            image_jpeg: None,
+            max_tokens: 16,
+        };
+        self.plan(&req).await.map(|_| ())
+    }
+
+    fn models_request(&self) -> reqwest::RequestBuilder {
+        let http = self
+            .client
+            .get(format!("{}/models", self.cfg.base_url))
+            .timeout(Duration::from_secs(8));
+        match &self.cfg.api_key {
+            Some(key) => http.bearer_auth(key),
+            None => http,
+        }
+    }
+
+    /// The models the server has, for picking one. Local servers list what is installed.
+    pub async fn list_models(&self) -> Result<Vec<String>> {
+        let resp = self
+            .models_request()
+            .send()
+            .await
+            .map_err(|e| self.network(e))?;
+        let status = resp.status();
+        let text = resp.text().await.map_err(|e| self.network(e))?;
+        if !status.is_success() {
+            return Err(self.refusal(status.as_u16(), &text).into());
+        }
+        let v: Value = serde_json::from_str(&text)
+            .map_err(|e| Error::Model(format!("the model list is not JSON: {e}")))?;
+        let mut ids: Vec<String> = v
+            .get("data")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|m| m.get("id")?.as_str())
+            // Gemini prefixes its ids.
+            .map(|id| id.strip_prefix("models/").unwrap_or(id).to_string())
+            .collect();
+        ids.sort_unstable();
+        Ok(ids)
+    }
+}
+
+/// An error with its causes: "error sending request" alone says nothing.
+fn chain(e: &dyn std::error::Error) -> String {
+    let mut s = e.to_string();
+    let mut next = e.source();
+    while let Some(c) = next {
+        let text = c.to_string();
+        if !s.contains(&text) {
+            s.push_str(": ");
+            s.push_str(&text);
+        }
+        next = c.source();
+    }
+    s
+}
+
+/// The message inside an error body, or the start of the body.
+fn error_message(body: &str) -> String {
+    let v: Option<Value> = serde_json::from_str(body).ok();
+    let v = match &v {
+        // Gemini wraps its error in a list.
+        Some(Value::Array(a)) => a.first(),
+        v => v.as_ref(),
+    };
+    let said = v
+        .and_then(|v| {
+            v.pointer("/error/message")
+                .or_else(|| v.get("error"))
+                .or_else(|| v.get("message"))
+                .or_else(|| v.get("detail"))
+        })
+        .and_then(Value::as_str)
+        .unwrap_or(body);
+    let line = said.split_whitespace().collect::<Vec<_>>().join(" ");
+    if line.is_empty() {
+        return "no explanation".into();
+    }
+    line.chars().take(300).collect()
 }
 
 fn parse_usage(v: &Value) -> Usage {
+    let n = |p: &str| v.pointer(p).and_then(Value::as_u64).unwrap_or(0);
     Usage {
-        input_tokens: v
-            .pointer("/usage/prompt_tokens")
-            .and_then(Value::as_u64)
-            .unwrap_or(0),
-        output_tokens: v
-            .pointer("/usage/completion_tokens")
-            .and_then(Value::as_u64)
-            .unwrap_or(0),
-        cached_input_tokens: v
-            .pointer("/usage/prompt_tokens_details/cached_tokens")
-            .and_then(Value::as_u64)
-            .unwrap_or(0),
-    }
-}
-
-/// Pulls streamed text out of one SSE chunk.
-fn delta_text(v: &Value) -> Option<&str> {
-    v.pointer("/choices/0/delta/content")?.as_str()
-}
-
-/// Emits completed lines as streamed deltas arrive.
-#[derive(Default)]
-struct LineBuf(String);
-
-impl LineBuf {
-    fn push(&mut self, delta: &str, on_line: &(dyn Fn(&str) + Sync)) {
-        self.0.push_str(delta);
-        while let Some(i) = self.0.find('\n') {
-            on_line(self.0[..i].trim_end_matches('\r'));
-            self.0.drain(..=i);
-        }
-    }
-
-    fn finish(self, on_line: &(dyn Fn(&str) + Sync)) {
-        if !self.0.trim().is_empty() {
-            on_line(self.0.trim_end_matches('\r'));
-        }
+        input_tokens: n("/usage/prompt_tokens"),
+        output_tokens: n("/usage/completion_tokens"),
+        cached_input_tokens: n("/usage/prompt_tokens_details/cached_tokens"),
     }
 }
 
@@ -181,56 +464,71 @@ fn reply_text(v: &Value) -> Option<String> {
     }
 }
 
-/// Parses complete SSE lines out of `sse`, forwarding any text deltas to `on_line`.
-/// Returns `true` when `[DONE]` arrives.
-fn drain_sse_lines(
-    sse: &mut String,
-    full: &mut String,
-    lines: &mut LineBuf,
-    usage: &mut Usage,
-    on_line: &(dyn Fn(&str) + Sync),
-) -> bool {
-    let mut done = false;
-    while let Some(nl) = sse.find('\n') {
-        let line = sse[..nl].trim_end_matches('\r');
-        if let Some(data) = line.strip_prefix("data:").map(str::trim) {
-            if data == "[DONE]" {
-                done = true;
-            } else if let Ok(v) = serde_json::from_str::<Value>(data) {
-                if v.get("usage").is_some_and(|u| !u.is_null()) {
-                    *usage = parse_usage(&v);
-                }
-                if let Some(d) = delta_text(&v) {
-                    full.push_str(d);
-                    lines.push(d, on_line);
-                }
-            }
+/// What has arrived of a streamed reply.
+#[derive(Default)]
+struct Sse {
+    /// Text that is not a whole event line yet.
+    buf: String,
+    lines: Lines,
+    full: String,
+    usage: Usage,
+    done: bool,
+    error: Option<Value>,
+}
+
+impl Sse {
+    fn push(&mut self, text: &str, on_line: &(dyn Fn(&str) + Sync)) {
+        self.buf.push_str(text);
+        while let Some(nl) = self.buf.find('\n') {
+            let line: String = self.buf.drain(..=nl).collect();
+            self.event(line.trim(), on_line);
         }
-        sse.drain(..=nl);
     }
-    done
+
+    fn event(&mut self, line: &str, on_line: &(dyn Fn(&str) + Sync)) {
+        let Some(data) = line.strip_prefix("data:").map(str::trim) else {
+            return;
+        };
+        if data == "[DONE]" {
+            self.done = true;
+            return;
+        }
+        let Ok(v) = serde_json::from_str::<Value>(data) else {
+            return;
+        };
+        if let Some(e) = v.get("error").filter(|e| !e.is_null()) {
+            self.error = Some(e.clone());
+        }
+        if v.get("usage").is_some_and(|u| !u.is_null()) {
+            self.usage = parse_usage(&v);
+        }
+        if let Some(d) = v
+            .pointer("/choices/0/delta/content")
+            .and_then(Value::as_str)
+        {
+            self.full.push_str(d);
+            self.lines.push(d, on_line);
+        }
+    }
 }
 
 impl Provider for OpenAiCompat {
+    fn points_in_thousandths(&self) -> bool {
+        points_in_thousandths(&self.cfg.model)
+    }
+
+    fn warm(&self) -> impl Future<Output = ()> + Send + 'static {
+        let http = self.models_request();
+        async move {
+            let t = std::time::Instant::now();
+            let ok = http.send().await.is_ok();
+            tracing::debug!(ms = t.elapsed().as_millis() as u64, ok, "connection warmed");
+        }
+    }
+
     async fn plan(&self, req: &PlanRequest) -> Result<PlanReply> {
-        let url = format!(
-            "{}/chat/completions",
-            self.cfg.base_url.trim_end_matches('/')
-        );
-        let mut http = self.client.post(&url).json(&self.body(req, false));
-        if let Some(key) = &self.cfg.api_key {
-            http = http.bearer_auth(key);
-        }
-        let resp = http
-            .send()
-            .await
-            .map_err(|e| Error::Model(format!("{url}: {e}")))?;
-        let status = resp.status();
-        let text = resp.text().await.map_err(|e| Error::Model(e.to_string()))?;
-        if !status.is_success() {
-            let snippet: String = text.chars().take(400).collect();
-            return Err(Error::Model(format!("{status} from {url}: {snippet}")));
-        }
+        let resp = self.send(req, false).await?;
+        let text = resp.text().await.map_err(|e| self.network(e))?;
         self.parse_reply(&text)
     }
 
@@ -239,31 +537,14 @@ impl Provider for OpenAiCompat {
         req: &PlanRequest,
         on_line: &(dyn Fn(&str) + Sync),
     ) -> Result<PlanReply> {
-        let url = format!(
-            "{}/chat/completions",
-            self.cfg.base_url.trim_end_matches('/')
-        );
-        let mut http = self.client.post(&url).json(&self.body(req, true));
-        if let Some(key) = &self.cfg.api_key {
-            http = http.bearer_auth(key);
-        }
-        let mut resp = http
-            .send()
-            .await
-            .map_err(|e| Error::Model(format!("{url}: {e}")))?;
-        let status = resp.status();
-        if !status.is_success() {
-            let text = resp.text().await.map_err(|e| Error::Model(e.to_string()))?;
-            let snippet: String = text.chars().take(400).collect();
-            return Err(Error::Model(format!("{status} from {url}: {snippet}")));
-        }
+        let mut resp = self.send(req, true).await?;
         let is_sse = resp
             .headers()
             .get(reqwest::header::CONTENT_TYPE)
             .and_then(|h| h.to_str().ok())
             .is_some_and(|ct| ct.contains("text/event-stream"));
         if !is_sse {
-            let text = resp.text().await.map_err(|e| Error::Model(e.to_string()))?;
+            let text = resp.text().await.map_err(|e| self.network(e))?;
             let reply = self.parse_reply(&text)?;
             for line in reply.text.lines() {
                 on_line(line);
@@ -271,150 +552,40 @@ impl Provider for OpenAiCompat {
             return Ok(reply);
         }
         let mut raw = Vec::new();
-        let mut sse = String::new();
-        let mut full = String::new();
-        let mut lines = LineBuf::default();
-        let mut usage = Usage::default();
-        while let Some(chunk) = resp
-            .chunk()
-            .await
-            .map_err(|e| Error::Model(e.to_string()))?
-        {
-            raw.extend_from_slice(&chunk);
-            match std::str::from_utf8(&raw) {
-                Ok(text) => {
-                    sse.push_str(text);
-                    raw.clear();
-                }
-                Err(err) => {
-                    // Keep trailing incomplete multi-byte UTF-8 sequence for the next chunk.
-                    let valid = err.valid_up_to();
-                    if err.error_len().is_some() {
-                        return Err(Error::Model("invalid UTF-8 in SSE stream".into()));
-                    }
-                    sse.push_str(std::str::from_utf8(&raw[..valid]).unwrap());
-                    raw.drain(..valid);
-                }
-            }
-            if drain_sse_lines(&mut sse, &mut full, &mut lines, &mut usage, on_line) {
+        let mut sse = Sse::default();
+        while !sse.done {
+            let Some(chunk) = resp.chunk().await.map_err(|e| self.network(e))? else {
                 break;
+            };
+            raw.extend_from_slice(&chunk);
+            // Keep a character cut in two for the next chunk.
+            let valid = match std::str::from_utf8(&raw) {
+                Ok(t) => t.len(),
+                Err(e) if e.error_len().is_some() => {
+                    return Err(Error::Model("invalid UTF-8 in the reply".into()));
+                }
+                Err(e) => e.valid_up_to(),
+            };
+            let text = String::from_utf8_lossy(&raw[..valid]).into_owned();
+            raw.drain(..valid);
+            sse.push(&text, on_line);
+            if let Some(e) = &sse.error {
+                return Err(self.error_inside(e));
             }
         }
-        lines.finish(on_line);
-        Ok(PlanReply { text: full, usage })
+        // A last event without its line break.
+        let rest = std::mem::take(&mut sse.buf);
+        sse.event(rest.trim(), on_line);
+        if let Some(e) = &sse.error {
+            return Err(self.error_inside(e));
+        }
+        sse.lines.finish(on_line);
+        Ok(PlanReply {
+            text: answer(&sse.full),
+            usage: sse.usage,
+        })
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use wiremock::matchers::{body_partial_json, header, method, path};
-    use wiremock::{Mock, MockServer, ResponseTemplate};
-
-    fn provider(server: &MockServer) -> OpenAiCompat {
-        OpenAiCompat::new(OpenAiCompatConfig {
-            base_url: format!("{}/v1", server.uri()),
-            api_key: Some("test-key".into()),
-            model: "test-model".into(),
-            timeout: Duration::from_secs(5),
-        })
-        .unwrap()
-    }
-
-    #[tokio::test]
-    async fn sends_image_and_reads_reply() {
-        let server = MockServer::start().await;
-        Mock::given(method("POST"))
-            .and(path("/v1/chat/completions"))
-            .and(header("authorization", "Bearer test-key"))
-            .and(body_partial_json(json!({ "model": "test-model" })))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                "choices": [{ "message": { "role": "assistant", "content": "key win+r\ndone" } }],
-                "usage": { "prompt_tokens": 1200, "completion_tokens": 9 }
-            })))
-            .expect(1)
-            .mount(&server)
-            .await;
-
-        let reply = provider(&server)
-            .plan(&PlanRequest {
-                system: "sys".into(),
-                user: "task".into(),
-                image_jpeg: Some(vec![0xff, 0xd8, 0xff]),
-                max_tokens: 200,
-            })
-            .await
-            .unwrap();
-        assert_eq!(reply.text, "key win+r\ndone");
-        assert_eq!(
-            reply.usage,
-            Usage {
-                input_tokens: 1200,
-                output_tokens: 9,
-                cached_input_tokens: 0,
-            }
-        );
-
-        let received = &server.received_requests().await.unwrap()[0];
-        let body: Value = serde_json::from_slice(&received.body).unwrap();
-        let url = body
-            .pointer("/messages/1/content/1/image_url/url")
-            .unwrap()
-            .as_str()
-            .unwrap();
-        assert!(url.starts_with("data:image/jpeg;base64,/9j/"));
-    }
-
-    #[tokio::test]
-    async fn http_error_is_reported() {
-        let server = MockServer::start().await;
-        Mock::given(method("POST"))
-            .respond_with(ResponseTemplate::new(401).set_body_string("{\"error\":\"bad key\"}"))
-            .mount(&server)
-            .await;
-        let err = provider(&server)
-            .plan(&PlanRequest::default())
-            .await
-            .unwrap_err();
-        assert!(err.to_string().contains("401"), "{err}");
-    }
-
-    #[tokio::test]
-    async fn streams_sse_lines_and_usage() {
-        let server = MockServer::start().await;
-        let sse = concat!(
-            "data: {\"choices\":[{\"delta\":{\"content\":\"wp \\\"Open\"}}]}\n\n",
-            "data: {\"choices\":[{\"delta\":{\"content\":\"\\\"\\nkey win+r\\n\"}}]}\n\n",
-            "data: {\"choices\":[{\"delta\":{\"content\":\"done\"}}]}\n\n",
-            "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":400,\"completion_tokens\":8,\"prompt_tokens_details\":{\"cached_tokens\":100}}}\n\n",
-            "data: [DONE]\n\n"
-        );
-        Mock::given(method("POST"))
-            .and(path("/v1/chat/completions"))
-            .respond_with(ResponseTemplate::new(200).set_body_raw(sse, "text/event-stream"))
-            .mount(&server)
-            .await;
-        let seen = std::sync::Mutex::new(Vec::new());
-        let on_line = |l: &str| seen.lock().unwrap().push(l.to_string());
-        let reply = provider(&server)
-            .plan_streaming(&PlanRequest::default(), &on_line)
-            .await
-            .unwrap();
-        assert_eq!(
-            *seen.lock().unwrap(),
-            vec!["wp \"Open\"", "key win+r", "done"]
-        );
-        assert_eq!(reply.text, "wp \"Open\"\nkey win+r\ndone");
-        assert_eq!(reply.usage.input_tokens, 400);
-        assert_eq!(reply.usage.cached_input_tokens, 100);
-        assert_eq!(reply.usage.output_tokens, 8);
-    }
-
-    #[test]
-    fn content_parts_are_joined() {
-        let v = json!({ "choices": [{ "message": { "content": [
-            { "type": "text", "text": "key " }, { "type": "text", "text": "enter" }
-        ] } }] });
-        assert_eq!(reply_text(&v).as_deref(), Some("key enter"));
-    }
-}
+mod tests;
