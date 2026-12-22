@@ -175,6 +175,21 @@ pub struct PlanReply {
 
 /// A model that turns a request into action lines.
 pub trait Provider {
+    /// The model points in thousandths of the picture (0-1000 across and down) whatever the
+    /// picture's size, as Gemini, Qwen and GLM are trained to. `false`: in the picture's pixels.
+    fn points_in_thousandths(&self) -> bool {
+        false
+    }
+
+    /// Opens the connection ahead of the first question, so its handshake overlaps with looking
+    /// at the screen. Costs nothing and may fail silently.
+    fn warm(&self) -> impl Future<Output = ()> + Send + 'static
+    where
+        Self: Sized,
+    {
+        std::future::ready(())
+    }
+
     fn plan(&self, req: &PlanRequest) -> impl Future<Output = Result<PlanReply>> + Send;
 
     /// Like [`plan`](Self::plan), but hands each finished line of the reply to `on_line` as soon
