@@ -57,6 +57,8 @@ pub(super) struct Cockpit<'a, T, I, O> {
     said: Vec<String>,
     /// The last thing it told the person after doing something, and how many actions had run.
     last_said: Option<(String, u32)>,
+    /// What was typed as a password or a code, to keep out of the trace.
+    pub secrets: Vec<String>,
     /// The addresses of the pages in browser windows behind the front one: (window, its title,
     /// address). Reading one takes a moment, and the page there does not change by itself.
     pub(super) pages: Vec<(isize, String, String)>,
@@ -116,6 +118,7 @@ impl<'a, T: UiTree, I: Injector, O: Operator> Cockpit<'a, T, I, O> {
             tasks: Vec::new(),
             said: Vec::new(),
             last_said: None,
+            secrets: Vec::new(),
             pages: Vec::new(),
         }
     }
@@ -337,6 +340,11 @@ impl<'a, T: UiTree, I: Injector, O: Operator> Cockpit<'a, T, I, O> {
         why: &str,
         secret: bool,
     ) {
+        if let Action::Type { text, .. } = action
+            && secret
+        {
+            self.secrets.push(text.clone());
+        }
         self.op.event(FlightEvent::Gate {
             action,
             deed: &action.deed(on, secret),

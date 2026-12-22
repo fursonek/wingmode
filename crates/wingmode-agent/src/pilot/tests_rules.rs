@@ -440,3 +440,33 @@ async fn a_focus_that_found_nothing_drops_the_rest_of_the_reply() {
     assert_eq!(desk.log(), ["focus Budget"]);
     assert!(model.prompt(1).contains("no window has that title"));
 }
+
+#[tokio::test]
+async fn a_code_is_neither_shown_nor_kept() {
+    let code = |value: &str| UiElement {
+        value: Some(value.into()),
+        ..el("edit", "Security code")
+    };
+    let desk = Desk::new("bank.exe", "Bank").with(|w| {
+        w.snap.elements = vec![code("990-771"), el("button", "Next")];
+        w.under = Some(code("990-771"));
+        w.focused = Some(code("990-771"));
+    });
+    let trace = std::env::temp_dir().join(format!("wm-code-{}", std::process::id()));
+    let o = FlightOptions {
+        trace: Some(trace.clone()),
+        ..opts()
+    };
+    let model = Model::says(&["type e1 \"q\\\"7-441\"", "say \"I typed q\\\"7-441\"\ndone"]);
+    let mut who = Person::new(true);
+    flight(&desk, &model, &mut who, &o).await;
+    assert!(who.asked[0].starts_with("secret "), "{:?}", who.asked);
+    assert!(desk.log().contains(&"type q\"7-441".to_string()));
+    assert!(!model.prompt(0).contains("990"), "{}", model.prompt(0));
+    assert!(model.prompt(0).contains("(hidden)"));
+    for file in std::fs::read_dir(&trace).unwrap().flatten() {
+        let text = String::from_utf8_lossy(&std::fs::read(file.path()).unwrap()).into_owned();
+        assert!(!text.contains("7-441"), "{:?}: {text}", file.path());
+    }
+    let _ = std::fs::remove_dir_all(&trace);
+}

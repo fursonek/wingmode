@@ -7,6 +7,7 @@
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
+use wingmode_core::Action;
 
 /// Where one flight's trace goes, or nowhere.
 pub struct Trace {
@@ -69,6 +70,58 @@ impl Trace {
             tracing::warn!("trace {name}: {e}");
         }
     }
+}
+
+/// What stands in place of a password or a code.
+pub(crate) const HIDDEN: &str = "(hidden)";
+/// A shorter one is only taken out where it stands in quotes: "12" may be anywhere.
+const SHORT: usize = 4;
+
+/// `record` without the texts in `secrets`, as they were typed and as an action line or JSON
+/// writes them.
+pub(crate) fn without(secrets: &[String], mut record: Value) -> Value {
+    fn walk(v: &mut Value, clean: &dyn Fn(&str) -> String) {
+        match v {
+            Value::String(s) => *s = clean(s),
+            Value::Array(all) => all.iter_mut().for_each(|v| walk(v, clean)),
+            Value::Object(all) => all.values_mut().for_each(|v| walk(v, clean)),
+            _ => {}
+        }
+    }
+    let mut forms: Vec<String> = Vec::new();
+    for s in secrets {
+        let s = s.trim_end_matches(['\n', '\r']);
+        if s.trim().is_empty() {
+            continue;
+        }
+        let line = Action::Type {
+            target: None,
+            text: s.into(),
+        };
+        let line = line.to_string();
+        let json = Value::from(s).to_string();
+        for written in [line.trim_start_matches("type "), &json] {
+            forms.push(written.to_string());
+            if s.chars().count() >= SHORT {
+                forms.push(written.trim_matches('"').to_string());
+            }
+        }
+        if s.chars().count() >= SHORT {
+            forms.push(s.to_string());
+        }
+    }
+    if !forms.is_empty() {
+        // The longest first, or a part of it would be left behind.
+        forms.sort_by_key(|f| std::cmp::Reverse(f.len()));
+        walk(&mut record, &|text| {
+            forms.iter().fold(text.to_string(), |t, f| {
+                let quoted = f.starts_with('"') && f.len() > 1;
+                let hidden = if quoted { "\"(hidden)\"" } else { HIDDEN };
+                t.replace(f.as_str(), hidden)
+            })
+        });
+    }
+    record
 }
 
 /// Flight traces kept on disk; older ones are deleted when a flight starts.

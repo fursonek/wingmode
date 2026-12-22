@@ -10,7 +10,7 @@ use wingmode_core::{
 use wingmode_safety::{Context, Permit, classify};
 
 use super::cockpit::{Cockpit, Flow, REST_DROPPED};
-use super::seen::{Landing, RERUN_TREE_BUDGET, Seen, target_of};
+use super::seen::{Landing, RERUN_TREE_BUDGET, Seen, is_secret, target_of};
 use super::{Operator, STOP_POLL};
 
 /// Brief pause after clicking an input field in real flights so slow apps accept focus before
@@ -176,7 +176,7 @@ impl<T: UiTree, I: Injector, O: Operator> Cockpit<'_, T, I, O> {
         target_of(a)?;
         let field = field.filter(|e| matches!(e.role.as_str(), "edit" | "combobox"))?;
         let want: String = bare(text).chars().take(200).collect();
-        if field.is_password || want.is_empty() || text.contains('\n') {
+        if is_secret(field) || want.is_empty() || text.contains('\n') {
             return None;
         }
         // Apps take a moment to show the last letters.
@@ -184,7 +184,7 @@ impl<T: UiTree, I: Injector, O: Operator> Cockpit<'_, T, I, O> {
         for pause in [0, 60, 150, 250] {
             std::thread::sleep(Duration::from_millis(pause));
             let now = self.tree.focused().ok()??;
-            if now.is_password || now.role != field.role {
+            if is_secret(&now) || now.role != field.role {
                 return None;
             }
             let value = now.value?;

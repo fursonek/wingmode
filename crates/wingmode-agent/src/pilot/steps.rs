@@ -18,7 +18,7 @@ use super::{
     FlightEvent, FlightOptions, FlightReport, Operator, Outcome, STOP_POLL, TierPolicy,
     sleep_or_stop,
 };
-use crate::trace::Trace;
+use crate::trace::{Trace, without};
 
 /// Pauses before asking a model that did not answer again.
 const RETRY_PAUSES: [Duration; 3] = [
@@ -227,10 +227,20 @@ where
 
             let flow = settle_reply(&mut c, &answer)?;
             if trace.is_on() {
+                // A line that did not run any more may hold a password too.
+                for a in &answer.actions {
+                    if let Action::Type { text, .. } = a
+                        && target_of(a)
+                            .and_then(|id| seen.snap.get(id))
+                            .is_some_and(is_secret)
+                    {
+                        c.secrets.push(text.clone());
+                    }
+                }
                 let ran: &[String] = if opts.live { &c.guard.step_lines } else { &[] };
                 trace.step(
                     step,
-                    &serde_json::json!({
+                    &without(&c.secrets, serde_json::json!({
                         "step": step,
                         "tier": tier,
                         "app": app,
@@ -254,7 +264,7 @@ where
                             Flow::Look => "look".to_string(),
                             Flow::End(o) => format!("end: {o:?}"),
                         },
-                    }),
+                    })),
                 );
             }
             tracing::info!(

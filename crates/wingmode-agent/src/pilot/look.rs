@@ -9,8 +9,9 @@ use wingmode_safety::lists::{BROWSERS, OWN_APPS};
 use wingmode_vision::{EncodedImage, encode_for_model, mask_rects};
 
 use super::cockpit::Cockpit;
-use super::seen::{CLOSED_TITLE, page_unread};
+use super::seen::{CLOSED_TITLE, is_secret, page_unread};
 use super::{FlightEvent, Operator, sleep_or_stop};
+use crate::trace::HIDDEN;
 
 /// How sharp a screenshot is (small text on large screens). Kept within what the model takes
 /// without resizing it (about 1.15 MP at 16:9), so `@x,y` lands where the model meant.
@@ -71,7 +72,7 @@ fn read_front<T: UiTree, I: Injector, O: Operator>(
 }
 
 /// Reads the window in front and the list of open windows, and works out what must stay
-/// private: password fields, denied apps and pages, and the person's own list.
+/// private: password and code fields, denied apps and pages, and the person's own list.
 pub(super) fn look<T: UiTree, I: Injector, O: Operator>(c: &mut Cockpit<'_, T, I, O>) -> View {
     let mut windows = c.windows();
     let mut snap = read_front(c, &windows);
@@ -116,8 +117,12 @@ pub(super) fn look<T: UiTree, I: Injector, O: Operator>(c: &mut Cockpit<'_, T, I
         snap.title = CLOSED_TITLE.into();
         c.history.push(format!("({why})"));
     } else {
-        let passwords = snap.elements.iter().filter(|e| e.is_password);
-        masks.extend(passwords.map(|e| e.bounds));
+        for e in snap.elements.iter_mut().filter(|e| is_secret(e)) {
+            masks.push(e.bounds);
+            if let Some(v) = e.value.as_mut().filter(|v| !v.trim().is_empty()) {
+                *v = HIDDEN.into();
+            }
+        }
     }
     View {
         snap,

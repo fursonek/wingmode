@@ -203,7 +203,7 @@ impl Seen {
         if boxes {
             ctx.shows = shown_in_box(snap, focused.as_ref());
         }
-        ctx.password_near = snap.elements.iter().any(|e| e.is_password);
+        ctx.password_near = snap.elements.iter().any(is_secret);
         if browser {
             ctx.page = snap.page_url().map(str::to_string);
             ctx.page_unknown =
