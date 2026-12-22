@@ -16,6 +16,8 @@ pub mod lists;
 mod policy;
 mod press;
 mod risk;
+#[cfg(test)]
+mod ways_round_tests;
 mod words;
 
 pub use context::{Context, Element};

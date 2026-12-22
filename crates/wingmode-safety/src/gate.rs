@@ -226,7 +226,7 @@ impl Gate {
         };
         line.push_str(text.trim_end_matches(['\n', '\r']));
         if let Some((cut, _)) = line.char_indices().rev().nth(MAX_LINE) {
-            line.replace_range(..=cut, "");
+            line.replace_range(..cut, "");
             line.insert(0, UNSEEN);
         }
         Some(line)
