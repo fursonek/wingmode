@@ -108,6 +108,18 @@ impl RiskClass {
         }
     }
 
+    /// What the button that says yes to it reads.
+    pub const fn verb(&self) -> &'static str {
+        match self {
+            RiskClass::Send => "Send",
+            RiskClass::Delete => "Delete for good",
+            RiskClass::Pay => "Pay",
+            RiskClass::Run => "Run it",
+            RiskClass::Secret => "Continue",
+            RiskClass::Safe => "Go ahead",
+        }
+    }
+
     pub fn from_word(s: &str) -> Option<Self> {
         Some(match s {
             "safe" => RiskClass::Safe,
