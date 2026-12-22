@@ -1,8 +1,8 @@
 //! Writes flight events to the flight log.
 
-use wingmode_flightlog::{Recorder, Store};
+use wingmode_flightlog::{Ended, Recorder, Store};
 
-use crate::loop_v0::{FlightEvent, FlightReport, Outcome};
+use crate::pilot::{FlightEvent, FlightReport, Outcome};
 
 /// The flight log for one flight. Every method is best effort: a log failure never stops a
 /// flight.
@@ -59,12 +59,15 @@ impl Logbook {
             FlightEvent::Waypoint { n, text } => r.waypoint(*n, text),
             FlightEvent::Gate {
                 action,
+                deed,
                 class,
                 verdict,
                 why,
+                secret,
             } => {
-                self.last_gate = Some((action.to_string(), class.as_str(), verdict.as_str()));
-                r.decision(action, tier, class.as_str(), verdict.as_str(), why);
+                let (class, verdict) = (class.as_str(), verdict.as_str());
+                self.last_gate = Some((action.to_string(), class, verdict));
+                r.decision(action, deed, tier, class, verdict, why, *secret);
             }
             FlightEvent::Skipped { action, why } => {
                 let (class, verdict) = self
@@ -75,21 +78,26 @@ impl Logbook {
                 r.skipped_with(action, tier, class, verdict, why);
             }
             FlightEvent::Planned { tier, .. } | FlightEvent::Tier(tier) => self.tier = tier,
-            FlightEvent::Act(_) | FlightEvent::Say(_) => {}
+            FlightEvent::Act { .. } | FlightEvent::Say(_) | FlightEvent::Retry { .. } => {}
         }
     }
 
     pub fn finish(self, result: &Result<FlightReport, String>) {
         let Some(r) = self.rec else { return };
         match result {
-            Ok(rep) => r.finish(
-                outcome_word(&rep.outcome),
-                rep.steps,
-                rep.actions,
-                rep.usage,
-                None,
-            ),
-            Err(e) => r.finish("error", 0, 0, Default::default(), Some(e)),
+            Ok(rep) => r.finish(&Ended {
+                outcome: outcome_word(&rep.outcome),
+                steps: rep.steps,
+                actions: rep.actions,
+                usage: rep.usage,
+                answer: &rep.answer,
+                error: None,
+            }),
+            Err(e) => r.finish(&Ended {
+                outcome: "error",
+                error: Some(e),
+                ..Ended::default()
+            }),
         }
     }
 }
@@ -102,5 +110,6 @@ pub fn outcome_word(o: &Outcome) -> &'static str {
         Outcome::Stopped => "you took the controls",
         Outcome::Declined => "declined",
         Outcome::Stuck => "stuck",
+        Outcome::OverBudget => "spending limit",
     }
 }
