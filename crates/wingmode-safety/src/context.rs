@@ -73,11 +73,18 @@ impl Element {
     }
 
     /// The same in a chat, where a field may carry the name of a person or a channel ("Write to
-    /// Findus"): the word has to stand at the start.
+    /// Findus"): the word has to stand at the start, or be all of the last one ("Type to
+    /// search").
     pub(crate) fn searches_in_chat(&self) -> bool {
         let n = norm(&self.name);
-        let mut words = n.split_whitespace().take(2);
-        self.searches() && words.any(|w| SEARCH_STEMS.iter().any(|s| w.starts_with(s)))
+        let words: Vec<&str> = n
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|w| !w.is_empty())
+            .collect();
+        let starts = |w: &&str| SEARCH_STEMS.iter().any(|s| w.starts_with(s));
+        self.searches()
+            && (words.iter().take(2).any(starts)
+                || words.last().is_some_and(|w| SEARCH_STEMS.contains(w)))
     }
 
     /// A password or a code goes in here: what is typed is neither shown nor written down. A

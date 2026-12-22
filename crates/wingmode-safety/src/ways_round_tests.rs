@@ -65,6 +65,11 @@ fn a_channel_called_research_is_not_a_search_box() {
         ("Search", RiskClass::Safe),
         ("Quick search", RiskClass::Safe),
         ("Szukaj wiadomości", RiskClass::Safe),
+        ("Wyszukaj", RiskClass::Safe),
+        ("Przeszukaj Acme", RiskClass::Safe),
+        ("Acme durchsuchen", RiskClass::Safe),
+        ("Nach Personen suchen", RiskClass::Safe),
+        ("Type to search…", RiskClass::Safe),
     ] {
         slack.focused = el("edit", name);
         assert_eq!(fresh(&enter, &slack), class, "{name}");
