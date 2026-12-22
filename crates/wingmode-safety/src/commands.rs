@@ -6,6 +6,7 @@
 
 use wingmode_core::RiskClass;
 
+use crate::code;
 use crate::context::{Context, Element, Kind};
 use crate::lists::*;
 use crate::risk::Assessment;
@@ -61,6 +62,7 @@ impl Context {
 /// a page.
 pub(crate) fn in_terminal(ctx: &Context, e: Option<&Element>) -> bool {
     ctx.is_terminal()
+        || code::is_shell(ctx)
         || ((ctx.app_in(EDITORS) || ctx.app_in(BROWSERS))
             && e.is_some_and(|e| {
                 matches!(e.kind(), Kind::Field | Kind::Label)

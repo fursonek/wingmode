@@ -1313,6 +1313,39 @@ pub const EDITORS: &[&str] = &[
     "sublime_text.exe",
 ];
 
+/// Where F5, or Enter with Ctrl or Shift, runs what is written. In [`EDITORS`] F5 does too.
+pub const CODE_APPS: &[&str] = &[
+    "powershell_ise.exe",
+    "notepad++.exe",
+    "ssms.exe",
+    "azuredatastudio.exe",
+    "dbeaver.exe",
+    "heidisql.exe",
+    "mysqlworkbench.exe",
+    "pgadmin4.exe",
+    "matlab.exe",
+    "rstudio.exe",
+    "rgui.exe",
+    "octave-gui.exe",
+    "autohotkeyux.exe",
+];
+
+/// Notebooks in the browser.
+pub const NOTEBOOK_HOSTS: &[&str] = &[
+    "colab.research.google.com",
+    "colab.google",
+    "kaggle.com",
+    "databricks.com",
+    "azuredatabricks.net",
+    "deepnote.com",
+    "observablehq.com",
+];
+
+/// Commands of an editor that run something.
+pub const PALETTE_WORDS: &[&str] = &[
+    "run", "start", "debug", "build", "execute", "install", "task", "tasks",
+];
+
 /// Files that run code when opened.
 pub const PROGRAM_FILES: &[&str] = &[
     ".exe",

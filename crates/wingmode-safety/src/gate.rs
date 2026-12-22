@@ -8,6 +8,7 @@ use wingmode_input::PhysicalPress;
 
 use crate::commands::UNSEEN;
 use crate::context::{Context, Kind};
+use crate::lists::EDITORS;
 use crate::policy::Policy;
 use crate::risk::{Assessment, classify};
 use crate::selection::Selection;
@@ -246,8 +247,14 @@ impl Gate {
                     at: Instant::now(),
                 });
             }
-            // Select all, then type: what follows replaces everything.
-            Action::Key(c) if c.key == Key::Char('a') && c.mods == [Modifier::Ctrl] => {
+            // Select all, then type: what follows replaces everything. In a terminal, which an
+            // editor has too, the keys only go to the start of the line.
+            Action::Key(c)
+                if c.key == Key::Char('a')
+                    && c.mods == [Modifier::Ctrl]
+                    && !ctx.is_terminal()
+                    && !ctx.app_in(EDITORS) =>
+            {
                 self.typed = None;
             }
             Action::Key(c) if matches!(c.key, Key::Enter | Key::Esc) => {

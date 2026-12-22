@@ -2,6 +2,7 @@
 
 use wingmode_core::{Chord, Key, Modifier, RiskClass};
 
+use crate::code;
 use crate::commands::{self, Written};
 use crate::context::{Context, Element, Kind};
 use crate::lists::*;
@@ -60,9 +61,13 @@ pub(crate) fn enter_here(ctx: &Context, at: Option<&Element>, w: Written<'_>) ->
     if !e.is_field() && e.kind() != Kind::Label {
         return press(e, ctx);
     }
+    let line = w.line.or(ctx.typed_here.as_deref());
+    if code::runs_from_palette(e, line, ctx) {
+        let line = line.unwrap_or_default();
+        return Assessment::command(line, "this command of the editor runs something");
+    }
     let browser = ctx.app_in(BROWSERS);
     if browser && !e.in_page && commands::browser_bar(ctx, e, w) {
-        let line = w.line.or(ctx.typed_here.as_deref());
         let line = line.or(e.value.as_deref()).unwrap_or_default();
         return Assessment::command(line, "this address runs a script or starts another program");
     }
@@ -141,6 +146,9 @@ pub(crate) fn chord(c: &Chord, ctx: &Context) -> Assessment {
             }
             _ => {}
         }
+    }
+    if let Some(r) = code::runs_at(c, ctx) {
+        return r;
     }
     match c.key {
         Key::Delete if shift && !ctrl => {

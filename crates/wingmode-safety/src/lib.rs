@@ -8,6 +8,7 @@
 //! never lower it.
 #![forbid(unsafe_code)]
 
+mod code;
 mod commands;
 mod context;
 mod gate;

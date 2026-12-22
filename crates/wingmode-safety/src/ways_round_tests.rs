@@ -281,3 +281,57 @@ fn a_console_window_is_a_terminal_whatever_runs_in_it() {
     assert_eq!(fresh(&click(MouseButton::Right), &python), RiskClass::Run);
     assert_eq!(fresh(&types("import os"), &python), RiskClass::Safe);
 }
+
+#[test]
+fn keys_that_run_code_ask() {
+    let ctrl = [Modifier::Ctrl];
+    let shift = [Modifier::Shift];
+    let run = |app: &str, title: &str, a: &Action| fresh(a, &Context::new(app, title));
+    let f5 = key(&[], Key::F(5));
+    for (app, title, a) in [
+        ("powershell_ise.exe", "Windows PowerShell ISE", f5.clone()),
+        ("code.exe", "main.py - Visual Studio Code", f5.clone()),
+        ("pythonw.exe", "a.py - C:/a.py (3.13.0)", f5.clone()),
+        (
+            "excel.exe",
+            "Microsoft Visual Basic for Applications",
+            f5.clone(),
+        ),
+        ("pycharm64.exe", "app - main.py", key(&shift, Key::F(10))),
+        (
+            "code.exe",
+            "study.ipynb - Visual Studio Code",
+            key(&shift, Key::Enter),
+        ),
+        (
+            "chrome.exe",
+            "Untitled - Jupyter Notebook",
+            key(&ctrl, Key::Enter),
+        ),
+        ("pythonw.exe", "IDLE Shell 3.13.0", types("import os\n")),
+    ] {
+        assert_eq!(run(app, title, &a), RiskClass::Run, "{app}: {a}");
+    }
+    // Elsewhere F5 loads a page again, and Shift+F5 stops.
+    assert_eq!(run("chrome.exe", "News", &f5), RiskClass::Safe);
+    let stop = key(&shift, Key::F(5));
+    assert_eq!(run("code.exe", "main.py", &stop), RiskClass::Safe);
+
+    let mut code = Context::new("code.exe", "main.py - Visual Studio Code");
+    code.focused = el("edit", "Type the name of a command to run.");
+    assert_eq!(fresh(&types(">Tasks: Run Task\n"), &code), RiskClass::Run);
+    assert_eq!(fresh(&types(">Format Document\n"), &code), RiskClass::Safe);
+}
+
+#[test]
+fn select_all_in_a_terminal_keeps_the_line() {
+    let shell = Context::new("windowsterminal.exe", "PowerShell");
+    let mut g = Gate::new();
+    asks(&mut g, &types("format c:"), &shell);
+    asks(&mut g, &key(&[Modifier::Ctrl], Key::Char('a')), &shell);
+    asks(&mut g, &types("cmd /c "), &shell);
+    let Decision::Hold(req) = g.authorize(&key(&[], Key::Enter), &shell) else {
+        panic!("a terminal asks");
+    };
+    assert!(req.question.contains("format c:"), "{}", req.question);
+}
