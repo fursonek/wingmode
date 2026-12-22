@@ -1,0 +1,138 @@
+{
+  "date": "2026-12-22",
+  "machine": {
+    "system": "Windows 11 Pro 26H2 (build 26300)",
+    "processor": "AMD Ryzen 7 9800X3D 8-Core Processor",
+    "memory": "33 GB",
+    "wingmode": "0.1.0",
+    "commit": "7b70599, with changes"
+  },
+  "rows": [
+    {
+      "name": "Screen change to memory",
+      "unit": "ms",
+      "p50": 4.125400000000001,
+      "p95": 4.8429,
+      "runs": 200,
+      "target_p50": 4.0,
+      "note": "2560x1440"
+    },
+    {
+      "name": "Whole screen, graphics card to memory",
+      "unit": "ms",
+      "p50": 1.1355,
+      "p95": 1.3797,
+      "runs": 200,
+      "target_p50": 4.0,
+      "note": "2560x1440"
+    },
+    {
+      "name": "Picture for the model, 1280 px",
+      "unit": "ms",
+      "p50": 2.2662,
+      "p95": 2.4884,
+      "runs": 100,
+      "target_p50": 6.0,
+      "note": "from 2560x1440, 122 KB"
+    },
+    {
+      "name": "Picture for the model, 1456 px",
+      "unit": "ms",
+      "p50": 2.4775,
+      "p95": 2.7786999999999997,
+      "runs": 100,
+      "target_p50": 6.0,
+      "note": "from 2560x1440, 156 KB"
+    },
+    {
+      "name": "Controls of the front window",
+      "unit": "ms",
+      "p50": 43.5983,
+      "p95": 48.6036,
+      "runs": 50,
+      "target_p50": 40.0,
+      "note": "Brave, 90 controls"
+    },
+    {
+      "name": "\"Scroll down\" to the wheel, no model",
+      "unit": "ms",
+      "p50": 61.1361,
+      "p95": 90.2251,
+      "runs": 20,
+      "target_p50": 30.0,
+      "note": "Brave"
+    },
+    {
+      "name": "Request to question, controls only",
+      "unit": "ms",
+      "p50": 58.4408,
+      "p95": 71.5822,
+      "runs": 20,
+      "target_p50": null,
+      "note": "Brave"
+    },
+    {
+      "name": "Request to question, with a picture",
+      "unit": "ms",
+      "p50": 104.3933,
+      "p95": 118.4095,
+      "runs": 20,
+      "target_p50": null,
+      "note": "Brave"
+    },
+    {
+      "name": "The model's first line to the mouse",
+      "unit": "ms",
+      "p50": 0.3595,
+      "p95": 0.4154,
+      "runs": 20,
+      "target_p50": null,
+      "note": ""
+    },
+    {
+      "name": "Start of the app",
+      "unit": "ms",
+      "p50": 160.68370000000002,
+      "p95": 284.4202,
+      "runs": 5,
+      "target_p50": 200.0,
+      "note": ""
+    },
+    {
+      "name": "Processor while it waits",
+      "unit": "% of a core",
+      "p50": 0.0,
+      "p95": null,
+      "runs": 1,
+      "target_p50": 0.5,
+      "note": ""
+    },
+    {
+      "name": "Memory while it waits",
+      "unit": "MB",
+      "p50": 4.841472,
+      "p95": null,
+      "runs": 1,
+      "target_p50": 60.0,
+      "note": "private bytes, no voice model loaded"
+    },
+    {
+      "name": "Command line",
+      "unit": "MB",
+      "p50": 14.176768,
+      "p95": null,
+      "runs": 1,
+      "target_p50": 10.0,
+      "note": ""
+    },
+    {
+      "name": "Desktop app",
+      "unit": "MB",
+      "p50": 36.632064,
+      "p95": null,
+      "runs": 1,
+      "target_p50": 25.0,
+      "note": ""
+    }
+  ]
+}
