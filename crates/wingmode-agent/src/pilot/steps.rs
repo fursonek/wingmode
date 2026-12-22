@@ -373,7 +373,8 @@ fn safe_reflex<T: UiTree, I: Injector, O: Operator>(
         let Ok(l) = seen.land(c.tree, a, budget) else {
             return false;
         };
-        let ctx = seen.context(c.tree, a, &front, l.element.as_ref(), "", budget);
+        let rules = ("", &c.opts.policy);
+        let ctx = seen.context(c.tree, a, &front, l.element.as_ref(), rules, budget);
         let r = wingmode_safety::classify(a, &ctx);
         r.class == RiskClass::Safe && !r.refuse
     });

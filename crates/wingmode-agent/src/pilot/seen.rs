@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use wingmode_core::{
     Action, Error, Foreground, Key, Modifier, Point, Result, Target, UiElement, UiSnapshot, UiTree,
 };
-use wingmode_safety::{Context, Element, is_plain_answer, lists::BROWSERS};
+use wingmode_safety::{Context, Element, Policy, is_plain_answer, lists::BROWSERS};
 use wingmode_vision::EncodedImage;
 
 /// Cap on looking elements up again in the middle of a batch, so a stalled app cannot freeze
@@ -161,7 +161,7 @@ impl Seen {
         a: &Action,
         place: &Place,
         element: Option<&UiElement>,
-        waypoint: &str,
+        (waypoint, policy): (&str, &Policy),
         budget: Duration,
     ) -> Context {
         let mut ctx = Context::new(place.app.clone(), place.title.clone());
@@ -205,7 +205,12 @@ impl Seen {
         }
         ctx.password_near = snap.elements.iter().any(is_secret);
         if browser {
-            ctx.page = snap.page_url().map(str::to_string);
+            // The page that is acted on, but a private one beside it comes first.
+            let urls = snap.page_urls();
+            let hidden = urls.into_iter().find(|u| policy.hides_page(u));
+            let there = pressed.and_then(|e| snap.page_url_at(e.center()));
+            let page = hidden.or(there).or_else(|| snap.page_url());
+            ctx.page = page.map(str::to_string);
             ctx.page_unknown =
                 ctx.page.is_none() && (page_unread(snap) || (moved_on && fresh.is_none()));
         }

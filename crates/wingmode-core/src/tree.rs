@@ -182,17 +182,47 @@ impl UiSnapshot {
         self.elements.iter().rev().find(|e| e.focused)
     }
 
-    /// The address of the web page in this window: a page's document carries its own URL,
-    /// otherwise the address bar above it shows one.
-    pub fn page_url(&self) -> Option<&str> {
-        let doc = self
+    /// The web pages in this window and where each one is, the largest first: a browser can show
+    /// two side by side. A frame within a page is a part of it.
+    fn pages(&self) -> Vec<(Rect, &str)> {
+        let mut all: Vec<(Rect, &str)> = self
             .elements
             .iter()
             .filter(|e| e.role == "document")
-            .filter_map(|e| Some((e.bounds.area(), e.value.as_deref()?.trim())))
+            .filter_map(|e| Some((e.bounds, e.value.as_deref()?.trim())))
             .filter(|(_, v)| has_scheme(v))
-            .max_by_key(|(area, _)| *area)
-            .map(|(_, v)| v);
+            .collect();
+        all.sort_by_key(|(r, _)| std::cmp::Reverse(r.area()));
+        let mut pages: Vec<(Rect, &str)> = Vec::new();
+        for (r, url) in all {
+            if !pages.iter().any(|(page, _)| page.contains(r.center())) {
+                pages.push((r, url));
+            }
+        }
+        pages
+    }
+
+    /// The addresses of the web pages in this window, the largest page first: what
+    /// [`page_url`](Self::page_url) says, and any page beside it.
+    pub fn page_urls(&self) -> Vec<&str> {
+        let pages = self.pages();
+        if pages.is_empty() {
+            return self.page_url().into_iter().collect();
+        }
+        pages.into_iter().map(|(_, url)| url).collect()
+    }
+
+    /// The address of the web page at `p`, or of the largest one when none is there.
+    pub fn page_url_at(&self, p: Point) -> Option<&str> {
+        let pages = self.pages();
+        let there = pages.iter().find(|(r, _)| r.contains(p));
+        there.map(|(_, url)| *url).or_else(|| self.page_url())
+    }
+
+    /// The address of the web page in this window: a page's document carries its own URL,
+    /// otherwise the address bar above it shows one.
+    pub fn page_url(&self) -> Option<&str> {
+        let doc = self.pages().first().map(|(_, v)| *v);
         doc.or_else(|| {
             let page_top = self
                 .elements

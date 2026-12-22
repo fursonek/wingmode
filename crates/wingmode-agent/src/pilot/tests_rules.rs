@@ -470,3 +470,39 @@ async fn a_code_is_neither_shown_nor_kept() {
     }
     let _ = std::fs::remove_dir_all(&trace);
 }
+
+#[tokio::test]
+async fn two_pages_side_by_side_are_both_looked_at() {
+    let half = |x: i32, url: &str| UiElement {
+        bounds: Rect::new(x, 80, 400, 520),
+        ..page(url)
+    };
+    let button = |name: &str| UiElement {
+        bounds: Rect::new(500, 200, 80, 30),
+        ..el("button", name)
+    };
+    let split = |right: &'static str, name: &'static str| {
+        Desk::new("chrome.exe", "News - Google Chrome").with(|w| {
+            w.snap.elements = vec![half(0, "https://news.com/"), half(400, right), button(name)];
+            w.under = Some(button(name));
+        })
+    };
+    // The one on the list closes the window, also when the other one is larger.
+    let desk = split("https://online.mybank.com/", "Balance");
+    desk.change(|w| w.snap.elements[0].bounds.w = 401);
+    let model = Model::says(&["click @200,300", "done"]);
+    flight(
+        &desk,
+        &model,
+        &mut Person::new(true),
+        &staying_out_of(&["mybank.com"]),
+    )
+    .await;
+    assert!(desk.log().is_empty(), "{:?}", desk.log());
+    assert!(!model.prompt(0).contains("Balance"), "{}", model.prompt(0));
+    // A press is judged by the page it is on.
+    let desk = split("https://www.paypal.com/", "Continue");
+    let mut who = Person::new(false);
+    flight(&desk, &Model::says(&["click @540,215"]), &mut who, &opts()).await;
+    assert!(who.asked[0].starts_with("pay "), "{:?}", who.asked);
+}

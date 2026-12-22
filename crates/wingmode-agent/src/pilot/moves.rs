@@ -160,7 +160,10 @@ impl<T: UiTree, I: Injector, O: Operator> Cockpit<'_, T, I, O> {
         let place = |url: &str| url.split(['?', '#']).next().map(str::to_string);
         if let Some(page) = page
             && let Ok(fresh) = self.tree.snapshot(self.opts.tree_budget)
-            && fresh.page_url().and_then(place) == place(page)
+            && fresh
+                .page_urls()
+                .into_iter()
+                .any(|u| place(u) == place(page))
         {
             return Ok(());
         }

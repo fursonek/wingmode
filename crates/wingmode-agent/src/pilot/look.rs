@@ -78,9 +78,10 @@ pub(super) fn look<T: UiTree, I: Injector, O: Operator>(c: &mut Cockpit<'_, T, I
     let mut snap = read_front(c, &windows);
     let policy = &c.opts.policy;
     let private_app = !snap.app.is_empty() && policy.hides(&snap.app, &snap.title);
-    let private_page = match snap.page_url() {
-        Some(url) => policy.hides_page(url),
-        None => policy.lists_sites() && BROWSERS.contains(&snap.app.as_str()) && page_unread(&snap),
+    // Two pages side by side are one window: a private one closes it.
+    let private_page = match snap.page_urls() {
+        urls if !urls.is_empty() => urls.iter().any(|url| policy.hides_page(url)),
+        _ => policy.lists_sites() && BROWSERS.contains(&snap.app.as_str()) && page_unread(&snap),
     };
     let own = |app: &str| OWN_APPS.contains(&app);
     let own_front = own(&snap.app)

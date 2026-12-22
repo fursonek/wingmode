@@ -402,7 +402,7 @@ impl<'a, T: UiTree, I: Injector, O: Operator> Cockpit<'a, T, I, O> {
             a,
             &place,
             landing.element.as_ref(),
-            &self.waypoint,
+            (&self.waypoint, &self.opts.policy),
             budget,
         );
         if ctx.page_unknown && seen.snap.title == CLOSED_TITLE {
