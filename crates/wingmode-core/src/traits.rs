@@ -20,6 +20,26 @@ pub trait ScreenSource {
 
     /// The newest frame: a fresh one if the screen changed, otherwise the last one seen.
     fn latest(&mut self) -> Result<Frame>;
+
+    /// Every monitor in one frame, laid out as on the desktop, when there is more than one.
+    fn overview(&mut self) -> Result<Option<Frame>> {
+        Ok(None)
+    }
+}
+
+impl<S: ScreenSource + ?Sized> ScreenSource for Box<S> {
+    fn monitor(&self) -> &MonitorInfo {
+        (**self).monitor()
+    }
+    fn next_frame(&mut self, timeout: Duration) -> Result<Option<Frame>> {
+        (**self).next_frame(timeout)
+    }
+    fn latest(&mut self) -> Result<Frame> {
+        (**self).latest()
+    }
+    fn overview(&mut self) -> Result<Option<Frame>> {
+        (**self).overview()
+    }
 }
 
 /// How the pointer travels to its target.
