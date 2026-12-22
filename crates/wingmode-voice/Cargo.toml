@@ -12,11 +12,18 @@ repository.workspace = true
 wingmode-core.workspace = true
 wingmode-config.workspace = true
 bzip2 = "0.6.1"
-cpal = "0.18.2"
+cpal = { version = "0.18.2", optional = true }
+sha2 = "0.11"
 tar = "0.4.47"
 ureq = "3.1.4"
-sherpa-onnx = "2.0.4"
+sherpa-onnx = { version = "2.0.4", optional = true }
+serde_json.workspace = true
 tracing.workspace = true
+
+[features]
+# The microphone, the speaker and the speech library, about 20 MB of the program. Without it
+# the crate only downloads the voice models and says whether they are there.
+engine = ["dep:cpal", "dep:sherpa-onnx"]
 
 [lints]
 workspace = true

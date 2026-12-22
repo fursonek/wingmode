@@ -4,9 +4,10 @@
 //! Parakeet TDT 0.6B v3 (25 European languages, Polish included) turns the audio into text
 //! through `sherpa-onnx` on the CPU. No audio leaves the computer.
 //!
-//! The model (about 490 MB) is not shipped with Wingmode. [`model::install`] downloads it,
+//! The model (466 MB) is not shipped with Wingmode. [`model::install`] downloads it,
 //! but only when the user asks for it.
 
+#[cfg(feature = "engine")]
 pub mod capture;
 pub mod endpoint;
 pub mod model;
@@ -19,7 +20,9 @@ pub mod stt;
 #[cfg(feature = "engine")]
 pub mod tts;
 
+#[cfg(feature = "engine")]
 pub use capture::{Recorder, Recording};
+#[cfg(feature = "engine")]
 pub use stt::{Parakeet, Transcript};
 
 /// What went wrong, in words fit to show the user.
