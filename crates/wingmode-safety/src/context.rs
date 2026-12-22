@@ -91,7 +91,7 @@ impl Element {
     }
 
     /// Named like a file, as an editor names its text: `token.rs, Editor Group 1`.
-    fn is_file(&self) -> bool {
+    pub(crate) fn is_file(&self) -> bool {
         let name = self.name.split(',').next().unwrap_or_default().trim();
         let Some((stem, ending)) = name.rsplit_once('.') else {
             return false;

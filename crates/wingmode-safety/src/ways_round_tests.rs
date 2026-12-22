@@ -333,6 +333,55 @@ fn keys_that_run_code_ask() {
 }
 
 #[test]
+fn each_program_runs_code_at_keys_of_its_own() {
+    use Modifier::{Alt, Ctrl, Shift};
+    let py = "main.py - Visual Studio Code";
+    for (app, title, a, class) in [
+        ("heidisql.exe", "", key(&[], Key::F(9)), RiskClass::Run),
+        ("ssms.exe", "", key(&[Ctrl], Key::Char('e')), RiskClass::Run),
+        (
+            "dbeaver.exe",
+            "",
+            key(&[Alt], Key::Char('x')),
+            RiskClass::Run,
+        ),
+        (
+            "rstudio.exe",
+            "Source editor",
+            key(&[Shift, Ctrl], Key::Char('s')),
+            RiskClass::Run,
+        ),
+        ("code.exe", py, key(&[Shift], Key::Enter), RiskClass::Run),
+        ("code.exe", py, key(&[Ctrl], Key::Enter), RiskClass::Safe),
+        (
+            "notepad++.exe",
+            "a.txt - Notepad++",
+            key(&[Shift], Key::Enter),
+            RiskClass::Safe,
+        ),
+        (
+            "winword.exe",
+            "Jupyter notes.docx - Word",
+            key(&[Ctrl], Key::Enter),
+            RiskClass::Safe,
+        ),
+        ("rgui.exe", "R Console", types("q()\n"), RiskClass::Run),
+        (
+            "rgui.exe",
+            "RGui - [Untitled - R Editor]",
+            types("x <- 1\n"),
+            RiskClass::Safe,
+        ),
+    ] {
+        assert_eq!(fresh(&a, &Context::new(app, title)), class, "{app}: {a}");
+    }
+    let mut matlab = Context::new("matlab.exe", "MATLAB R2026a");
+    assert_eq!(fresh(&types("exit\n"), &matlab), RiskClass::Run);
+    matlab.focused = el("edit", "Editor - C:/work/plot.m");
+    assert_eq!(fresh(&types("x = 1\n"), &matlab), RiskClass::Safe);
+}
+
+#[test]
 fn select_all_in_a_terminal_keeps_the_line() {
     let shell = Context::new("windowsterminal.exe", "PowerShell");
     let mut g = Gate::new();

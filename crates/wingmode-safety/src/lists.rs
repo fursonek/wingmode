@@ -1313,22 +1313,43 @@ pub const EDITORS: &[&str] = &[
     "sublime_text.exe",
 ];
 
-/// Where F5, or Enter with Ctrl or Shift, runs what is written. In [`EDITORS`] F5 does too.
-pub const CODE_APPS: &[&str] = &[
-    "powershell_ise.exe",
-    "notepad++.exe",
-    "ssms.exe",
-    "azuredatastudio.exe",
-    "dbeaver.exe",
-    "heidisql.exe",
-    "mysqlworkbench.exe",
-    "pgadmin4.exe",
-    "matlab.exe",
-    "rstudio.exe",
-    "rgui.exe",
-    "octave-gui.exe",
-    "autohotkeyux.exe",
+/// The keys that run what is written, or a part of it, by program.
+pub const CODE_KEYS: &[(&str, &[&str])] = &[
+    ("powershell_ise.exe", &["f5", "f8"]),
+    ("notepad++.exe", &["f5"]),
+    ("autohotkeyux.exe", &["f5"]),
+    ("ssms.exe", &["f5", "ctrl+e", "alt+x"]),
+    ("azuredatastudio.exe", &["f5", "ctrl+f5", "ctrl+enter"]),
+    (
+        "dbeaver.exe",
+        &["ctrl+enter", "alt+x", "ctrl+shift+enter", "ctrl+alt+x"],
+    ),
+    (
+        "heidisql.exe",
+        &["f9", "ctrl+f9", "shift+f9", "ctrl+shift+f9"],
+    ),
+    ("mysqlworkbench.exe", &["ctrl+enter", "ctrl+shift+enter"]),
+    ("pgadmin4.exe", &["f5"]),
+    (
+        "matlab.exe",
+        &["f5", "f9", "ctrl+enter", "ctrl+shift+enter"],
+    ),
+    ("octave-gui.exe", &["f5", "f9"]),
+    (
+        "rstudio.exe",
+        &[
+            "ctrl+enter",
+            "alt+enter",
+            "ctrl+shift+enter",
+            "ctrl+shift+s",
+            "ctrl+alt+r",
+        ],
+    ),
+    ("rgui.exe", &["f5", "ctrl+r"]),
 ];
+
+/// Programs with a console of their language, where Enter runs the line.
+pub const CONSOLES: &[&str] = &["matlab.exe", "octave-gui.exe", "rstudio.exe", "rgui.exe"];
 
 /// Notebooks in the browser.
 pub const NOTEBOOK_HOSTS: &[&str] = &[
