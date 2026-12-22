@@ -5,7 +5,8 @@ use std::time::{Duration, Instant};
 use wingmode_core::{
     Action, Error, Foreground, Key, Modifier, Point, Result, Target, UiElement, UiSnapshot, UiTree,
 };
-use wingmode_safety::{Context, Element, Policy, is_plain_answer, lists::BROWSERS};
+use wingmode_safety::lists::{BROWSERS, EDITORS};
+use wingmode_safety::{Context, Element, Policy, is_plain_answer};
 use wingmode_vision::EncodedImage;
 
 /// Cap on looking elements up again in the middle of a batch, so a stalled app cannot freeze
@@ -196,7 +197,10 @@ impl Seen {
         ctx.intent = waypoint.to_string();
         let browser = BROWSERS.contains(&ctx.app.as_str());
         let boxes = ctx.takes_commands();
-        let asks = needs_focus(a) || (boxes && !matches!(a, Action::Scroll { .. }));
+        // A row in an editor may be a command in the list under its box.
+        let row =
+            EDITORS.contains(&ctx.app.as_str()) && element.is_some_and(|e| e.role == "listitem");
+        let asks = needs_focus(a) || ((boxes || row) && !matches!(a, Action::Scroll { .. }));
         ctx.again = boxes && element.is_some() && tree.opens_on_click();
         let focused = asks.then(|| self.focused(tree)).flatten();
         if place.behind {

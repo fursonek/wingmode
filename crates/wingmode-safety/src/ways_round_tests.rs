@@ -434,6 +434,19 @@ fn a_command_of_an_editor_asks_unless_it_is_known_to_run_nothing() {
         code.element = el("listitem", row);
         assert_eq!(fresh(&left, &code), class, "{row}");
     }
+    // The editor may say that the row has the keyboard.
+    for (row, class) in [
+        ("Python: Run Python File in Terminal", RiskClass::Run),
+        ("Format Document, Shift+Alt+F", RiskClass::Safe),
+        ("main.rs, src, file results", RiskClass::Safe),
+    ] {
+        let mut g = Gate::new();
+        code.focused = holding("notes.md, Editor Group 1", "");
+        asks(&mut g, &key(&[Modifier::Ctrl], Key::Char('p')), &code);
+        asks(&mut g, &types("ru"), &code);
+        code.focused = el("listitem", row);
+        assert_eq!(asks(&mut g, &enter, &code), class, "{row}");
+    }
     // A file in the side bar is only shown.
     code.focused = el("treeitem", "src");
     code.element = el("treeitem", "run.py");

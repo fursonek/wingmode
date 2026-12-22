@@ -3,7 +3,7 @@
 use wingmode_core::{Chord, Key, Modifier, RiskClass};
 
 use crate::commands::{Then, UNSEEN, Written};
-use crate::context::{Context, Element, Kind};
+use crate::context::{Context, Element};
 use crate::lists::*;
 use crate::risk::Assessment;
 use crate::words::{mentions, names, norm};
@@ -115,22 +115,28 @@ pub(crate) fn palette(e: &Element, w: Written<'_>, ctx: &Context) -> Option<Asse
     };
     if lists_commands(e, typed) {
         let plain = !line.contains(UNSEEN) && is_plain_command(&line);
-        return (!plain)
-            .then(|| Assessment::command(&line, "this command of the editor may run something"));
+        return (!plain).then(|| Assessment::command(&line, BY_COMMAND));
     }
     let runs = !e.is_file() && e.role != "document" && names(&line, &["task", "debug"]).is_some();
     runs.then(|| Assessment::command(&line, "this starts a task of the project"))
 }
 
-/// A click on a command in the list under that box.
+/// A command in the list under that box: a click on it, or Enter when the editor says that the
+/// row has the keyboard rather than the box.
 pub(crate) fn palette_row(e: &Element, ctx: &Context) -> Option<Assessment> {
+    if !ctx.app_in(EDITORS) || e.role != "listitem" {
+        return None;
+    }
     let typed = ctx.typed_here.as_deref().unwrap_or_default();
-    let open = ctx.app_in(EDITORS)
-        && e.kind() == Kind::Picks
-        && ctx
-            .focused
-            .as_ref()
-            .map_or(typed.starts_with('>'), |f| lists_commands(f, typed));
-    (open && !is_plain_command(&e.name))
-        .then(|| Assessment::command(&e.name, "this command of the editor may run something"))
+    let open = match &ctx.focused {
+        Some(f) if f.is_field() => lists_commands(f, typed),
+        // A key brought the box up, with files in it or with commands.
+        _ => {
+            typed.trim_start_matches(UNSEEN).starts_with('>')
+                || (typed.starts_with(UNSEEN) && !e.is_file())
+        }
+    };
+    (open && !is_plain_command(&e.name)).then(|| Assessment::command(&e.name, BY_COMMAND))
 }
+
+const BY_COMMAND: &str = "this command of the editor may run something";
