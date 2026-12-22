@@ -89,17 +89,18 @@ pub(crate) fn without(secrets: &[String], mut record: Value) -> Value {
         }
     }
     let mut forms: Vec<String> = Vec::new();
-    for s in secrets {
-        let s = s.trim_end_matches(['\n', '\r']);
+    // With the line break that sent it off, and without.
+    let bare = |s: &String| s.trim_end_matches(['\n', '\r']).to_string();
+    for s in secrets.iter().flat_map(|s| [s.clone(), bare(s)]) {
         if s.trim().is_empty() {
             continue;
         }
         let line = Action::Type {
             target: None,
-            text: s.into(),
+            text: s.clone(),
         };
         let line = line.to_string();
-        let json = Value::from(s).to_string();
+        let json = Value::from(s.as_str()).to_string();
         for written in [line.trim_start_matches("type "), &json] {
             forms.push(written.to_string());
             if s.chars().count() >= SHORT {
@@ -107,7 +108,7 @@ pub(crate) fn without(secrets: &[String], mut record: Value) -> Value {
             }
         }
         if s.chars().count() >= SHORT {
-            forms.push(s.to_string());
+            forms.push(s);
         }
     }
     if !forms.is_empty() {
@@ -179,6 +180,19 @@ pub fn prune(root: &Path, keep: usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_code_is_hidden_however_it_was_written() {
+        let hides = |typed: &str, reply: &str| {
+            let r = without(&[typed.into()], serde_json::json!({ "reply": reply }));
+            r["reply"].as_str().unwrap().to_string()
+        };
+        assert_eq!(hides("123", "type e4 \"123\""), "type e4 \"(hidden)\"");
+        assert_eq!(hides("123\n", r#"type e4 "123\n""#), "type e4 \"(hidden)\"");
+        assert_eq!(hides("4711\n", "the code is 4711"), "the code is (hidden)");
+        // Too short to tell from any other number.
+        assert_eq!(hides("12", "click @12,40"), "click @12,40");
+    }
 
     #[test]
     fn writes_steps_and_keeps_the_newest_flights() {
