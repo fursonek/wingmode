@@ -4,7 +4,7 @@
 pub mod win;
 
 #[cfg(windows)]
-pub use win::{UiaTree, find_window};
+pub use win::{UiaTree, find_window, list_windows};
 
 use wingmode_core::Rect;
 

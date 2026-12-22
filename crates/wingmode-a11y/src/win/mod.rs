@@ -1,5 +1,7 @@
 //! UI Automation over COM.
 
+mod desktop;
+
 use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{HWND, POINT, RECT};
@@ -13,7 +15,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetForegroundWindow, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId,
 };
 use windows::core::{BSTR, Interface};
-use wingmode_core::{Error, Rect, Result, UiElement, UiSnapshot, UiTree};
+use wingmode_core::{Error, Point, Rect, Result, UiElement, UiSnapshot, UiTree, WindowInfo};
+
+pub use desktop::{find_window, list_windows};
 
 use crate::MAX_ELEMENTS;
 
@@ -348,7 +352,7 @@ impl UiaTree {
             let mut wr = RECT::default();
             let _ = GetWindowRect(hwnd, &mut wr);
             let win_rect = Rect::new(wr.left, wr.top, wr.right - wr.left, wr.bottom - wr.top);
-            let app = wingmode_app_name(pid);
+            let app = desktop::app_of(pid);
 
             if let Ok(a2) = self.auto.cast::<IUIAutomation2>() {
                 let ms = budget.as_millis().clamp(50, 10_000) as u32;
@@ -422,86 +426,5 @@ impl UiaTree {
                 took_ms: t.elapsed().as_millis() as u32,
             })
         }
-    }
-}
-
-/// The first visible top-level window whose title contains `query` (case-insensitive).
-pub fn find_window(query: &str) -> Option<(isize, String)> {
-    use windows::Win32::Foundation::LPARAM;
-    use windows::Win32::UI::WindowsAndMessaging::{EnumWindows, IsWindowVisible};
-    use windows::core::BOOL;
-    let needle = query.trim().to_lowercase();
-    if needle.is_empty() {
-        return None;
-    }
-    struct Search {
-        needle: String,
-        own_pid: u32,
-        found: Option<(isize, String)>,
-    }
-    unsafe extern "system" fn visit(hwnd: HWND, lparam: LPARAM) -> BOOL {
-        // SAFETY: `lparam` is the `&mut Search` below, alive for the whole enumeration.
-        let search = unsafe { &mut *(lparam.0 as *mut Search) };
-        let mut buf = [0u16; 512];
-        // SAFETY: read-only queries on a window EnumWindows handed us.
-        let n = unsafe {
-            if !IsWindowVisible(hwnd).as_bool() {
-                return BOOL(1);
-            }
-            let mut pid = 0u32;
-            GetWindowThreadProcessId(hwnd, Some(&mut pid));
-            if pid == search.own_pid {
-                return BOOL(1);
-            }
-            GetWindowTextW(hwnd, &mut buf)
-        };
-        if n > 0 {
-            let title = String::from_utf16_lossy(&buf[..n as usize]);
-            if title.to_lowercase().contains(&search.needle) {
-                search.found = Some((hwnd.0 as isize, title));
-                return BOOL(0);
-            }
-        }
-        BOOL(1)
-    }
-    // SAFETY: returns the calling process's id.
-    let own_pid = unsafe { GetCurrentProcessId() };
-    let mut search = Search {
-        needle,
-        own_pid,
-        found: None,
-    };
-    // SAFETY: the callback only uses `lparam` as the `Search` passed here.
-    let _ = unsafe { EnumWindows(Some(visit), LPARAM(&mut search as *mut Search as isize)) };
-    search.found
-}
-
-/// The executable name of process `pid`, lowercase.
-fn wingmode_app_name(pid: u32) -> String {
-    use windows::Win32::Foundation::CloseHandle;
-    use windows::Win32::System::Threading::{
-        OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
-        QueryFullProcessImageNameW,
-    };
-    use windows::core::PWSTR;
-    // SAFETY: opens the process for a name query only and closes the handle.
-    unsafe {
-        let Ok(h) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
-            return String::new();
-        };
-        let mut path = [0u16; 1024];
-        let mut len = path.len() as u32;
-        let ok =
-            QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, PWSTR(path.as_mut_ptr()), &mut len)
-                .is_ok();
-        let _ = CloseHandle(h);
-        if !ok {
-            return String::new();
-        }
-        String::from_utf16_lossy(&path[..len as usize])
-            .rsplit(['\\', '/'])
-            .next()
-            .unwrap_or_default()
-            .to_lowercase()
     }
 }
