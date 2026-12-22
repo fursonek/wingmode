@@ -14,6 +14,11 @@ pub const DENY_APPS: &[&str] = &[
     "protonpass.exe",
     "authy desktop.exe",
     "winauth.exe",
+    "bitwarden desktop.exe",
+    "proton pass.exe",
+    "keeperpasswordmanager.exe",
+    "keeper.exe",
+    "credentialuibroker.exe",
 ];
 
 /// Words in a window title or a `focus` query that point at a denied app.
@@ -30,6 +35,9 @@ pub const DENY_WORDS: &[&str] = &[
     "protonpass",
     "authy",
     "winauth",
+    "keeper password",
+    "credential manager",
+    "menedżer poświadczeń",
 ];
 
 /// Where Enter runs a command.
