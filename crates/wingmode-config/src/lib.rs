@@ -3,5 +3,7 @@
 
 pub mod paths;
 pub mod secrets;
+pub mod settings;
 
 pub use secrets::{Secret, mask, read_hidden_line};
+pub use settings::Settings;
