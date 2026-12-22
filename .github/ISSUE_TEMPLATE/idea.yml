@@ -1,0 +1,15 @@
+name: Idea
+description: Something Wingmode should do
+labels: [idea]
+body:
+  - type: textarea
+    id: task
+    attributes:
+      label: What would you like to get done
+      description: The task or the moment where Wingmode falls short, before the solution.
+    validations:
+      required: true
+  - type: textarea
+    id: how
+    attributes:
+      label: How it could work
