@@ -9,7 +9,9 @@ const MIN_SPEECH_MS: f32 = 250.0;
 /// Quiet after speech that ends the utterance.
 pub const END_SILENCE_MS: f32 = 900.0;
 /// Steady low ambient noise (e.g. laptop fan) after speech ends the utterance early.
-const NOISE_ESCAPE_MS: f32 = 750.0;
+const NOISE_ESCAPE_MS: f32 = 1100.0;
+/// Hum that has been steady this long counts as hum, not as a soft word.
+const HUM_ESTABLISHED_MS: f32 = 300.0;
 /// Maximum RMS allowed for steady-noise escape (avoids cutting off soft speech).
 const NOISE_ESCAPE_MAX_RMS: f32 = 0.025;
 /// Nothing said for this long: give up.
@@ -88,9 +90,9 @@ impl Endpoint {
             }
         } else {
             self.quiet_ms += ms;
-            // Once steady fan noise is already being tracked, dipping below the
-            // adaptive floor is quieter still — don't reset the escape timer.
-            if self.steady_noise_ms > 0.0 {
+            // Once steady fan noise is established, dipping below the adaptive floor is
+            // quieter still: keep the escape timer. A soft word's flat tail is not hum yet.
+            if self.steady_noise_ms >= HUM_ESTABLISHED_MS {
                 self.steady_noise_ms += ms;
             }
         }
@@ -157,7 +159,18 @@ mod tests {
         let mut e = Endpoint::new();
         assert_eq!(run(&mut e, 0.002, 400), State::Listening);
         assert_eq!(run(&mut e, 0.09, 600), State::Listening);
-        // Steady low hum above the 3x floor triggers noise escape within ~750ms.
-        assert_eq!(run(&mut e, 0.015, 800), State::Ended);
+        // Steady low hum above the 3x floor triggers noise escape within ~1.1 s.
+        assert_eq!(run(&mut e, 0.015, 1200), State::Ended);
+    }
+
+    #[test]
+    fn a_soft_last_word_is_not_cut_short() {
+        let mut e = Endpoint::new();
+        run(&mut e, 0.002, 400);
+        run(&mut e, 0.09, 600);
+        // A quiet, flat final word, then a short pause: still the 900 ms rule, not hum.
+        run(&mut e, 0.02, 200);
+        assert_eq!(run(&mut e, 0.002, 750), State::Listening);
+        assert_eq!(run(&mut e, 0.002, 200), State::Ended);
     }
 }
