@@ -1,0 +1,4 @@
+# The C runtime goes into the programs. Otherwise they need vcruntime140.dll, which a fresh
+# Windows does not have, and do not start. The speech library is built this way too.
+[target.'cfg(all(windows, target_env = "msvc"))']
+rustflags = ["-C", "target-feature=+crt-static"]
