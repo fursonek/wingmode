@@ -498,6 +498,7 @@ impl UiaTree {
             let mut buf = [0u16; 512];
             let n = GetWindowTextW(hwnd, &mut buf).max(0) as usize;
             let title = wingmode_core::strip_format_chars(&String::from_utf16_lossy(&buf[..n]));
+            let title = title.trim().to_string();
             let mut wr = RECT::default();
             let _ = GetWindowRect(hwnd, &mut wr);
             let win_rect = Rect::new(wr.left, wr.top, wr.right - wr.left, wr.bottom - wr.top);
@@ -548,9 +549,10 @@ impl UiaTree {
                 if !has_text && !focusable && !matches!(role, "edit" | "document") {
                     continue;
                 }
-                if elements.len() == MAX_ELEMENTS {
+                // Past the cap only what has to be blacked out still counts.
+                if elements.len() >= MAX_ELEMENTS && !is_password {
                     truncated = true;
-                    break;
+                    continue;
                 }
                 elements.push(UiElement {
                     id: elements.len() as u32 + 1,
