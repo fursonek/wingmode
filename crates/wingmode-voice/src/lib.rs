@@ -10,6 +10,11 @@
 pub mod capture;
 pub mod endpoint;
 pub mod model;
+#[cfg(feature = "engine")]
+pub mod play;
+#[cfg(feature = "engine")]
+mod resample;
+#[cfg(feature = "engine")]
 pub mod stt;
 
 pub use capture::{Recorder, Recording};

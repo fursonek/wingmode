@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 
 use sherpa_onnx::{OfflineRecognizer, OfflineRecognizerConfig, OfflineTransducerModelConfig};
 
+use crate::resample::{RATE, to_16k};
 use crate::{Result, err};
 
 /// What was said.
@@ -60,11 +61,10 @@ impl Parakeet {
         }
         // A short silent tail lets the decoder finish the last word. An offline stream takes
         // its audio in one call: a second accept_waveform aborts the process.
-        let mut audio_in = Vec::with_capacity(samples.len() + rate as usize / 3);
-        audio_in.extend_from_slice(samples);
-        audio_in.resize(samples.len() + rate as usize * 3 / 10, 0.0);
+        let mut audio_in = to_16k(rate, samples).into_owned();
+        audio_in.resize(audio_in.len() + RATE as usize * 3 / 10, 0.0);
         let stream = self.rec.create_stream();
-        stream.accept_waveform(rate as i32, &audio_in);
+        stream.accept_waveform(RATE as i32, &audio_in);
         self.rec.decode(&stream);
         let text = stream
             .get_result()
@@ -89,7 +89,7 @@ pub fn read_wav(path: &Path) -> Result<(u32, Vec<f32>)> {
     Ok((wave.sample_rate().max(0) as u32, wave.samples().to_vec()))
 }
 
-fn threads() -> i32 {
+pub(crate) fn threads() -> i32 {
     let n = std::thread::available_parallelism().map_or(4, |n| n.get());
     (n / 2).clamp(1, 8) as i32
 }
