@@ -5,6 +5,8 @@ mod controls;
 pub mod hooks;
 pub mod launch;
 
+use std::sync::Once;
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::Duration;
 
 use windows::Win32::Foundation::{HWND, LPARAM, POINT};
@@ -197,8 +199,41 @@ pub struct SendInputInjector {
     held_buttons: Vec<MouseButton>,
 }
 
+/// The buttons Wingmode holds down in the middle of a drag, one bit each, for [`let_go`].
+static HELD_BUTTONS: AtomicU8 = AtomicU8::new(0);
+
+const BUTTONS: [MouseButton; 3] = [MouseButton::Left, MouseButton::Right, MouseButton::Middle];
+
+fn button_bit(b: MouseButton) -> u8 {
+    match b {
+        MouseButton::Left => 1,
+        MouseButton::Right => 2,
+        MouseButton::Middle => 4,
+    }
+}
+
+/// Lets go of every button. Release builds end at a panic without unwinding, and a button
+/// left down would keep dragging whatever is under the person's pointer.
+fn let_go() {
+    let held = HELD_BUTTONS.swap(0, Ordering::SeqCst);
+    let ups: Vec<INPUT> = BUTTONS
+        .into_iter()
+        .filter(|b| held & button_bit(*b) != 0)
+        .map(|b| mouse(0, 0, 0, button_flags(b).1))
+        .collect();
+    let _ = send(&ups);
+}
+
 impl SendInputInjector {
     pub fn new() -> Self {
+        static AT_PANIC: Once = Once::new();
+        AT_PANIC.call_once(|| {
+            let before = std::panic::take_hook();
+            std::panic::set_hook(Box::new(move |info| {
+                let_go();
+                before(info);
+            }));
+        });
         Self::default()
     }
 
@@ -259,8 +294,10 @@ impl Injector for SendInputInjector {
         let (d, u) = button_flags(button);
         send(&[mouse(0, 0, 0, if down { d } else { u })])?;
         if down {
+            HELD_BUTTONS.fetch_or(button_bit(button), Ordering::SeqCst);
             self.held_buttons.push(button);
         } else {
+            HELD_BUTTONS.fetch_and(!button_bit(button), Ordering::SeqCst);
             self.held_buttons.retain(|b| *b != button);
         }
         Ok(())
@@ -459,6 +496,7 @@ impl Injector for SendInputInjector {
             .map(|vk| key_event(vk, true))
             .collect();
         for b in self.held_buttons.drain(..) {
+            HELD_BUTTONS.fetch_and(!button_bit(b), Ordering::SeqCst);
             events.push(mouse(0, 0, 0, button_flags(b).1));
         }
         send(&events)
@@ -466,6 +504,12 @@ impl Injector for SendInputInjector {
 
     fn foreground(&mut self) -> Option<wingmode_core::Foreground> {
         foreground()
+    }
+}
+
+impl Drop for SendInputInjector {
+    fn drop(&mut self) {
+        let _ = self.release_all();
     }
 }
 
