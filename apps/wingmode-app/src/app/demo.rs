@@ -1,13 +1,17 @@
-//! Made-up states for `--demo NAME`, to look at every panel without flying.
+//! Made-up states for `--demo NAME`, to look at the Island and every page without flying.
 
 use std::time::{Duration, Instant};
 
-use wingmode_core::{RiskClass, Usage};
+use wingmode_config::Settings;
+use wingmode_core::{RiskClass, ServiceError, Trouble, Usage};
 use wingmode_flightlog::{ActionRow, FlightDetail, FlightRow, WaypointRow};
+use wingmode_models::{KeyFrom, Setup, catalog};
 
-use super::{Panel, WingmodeApp};
+use super::WingmodeApp;
+use super::settings::Tab;
+use super::window::Window;
 use crate::flight::HoldRequest;
-use crate::model::{Ending, Fix, Line, Log, Waypoint, friendly_error};
+use crate::model::{Ending, Fix, Line, Log, PlanLine, Waypoint, error_ending};
 
 fn ago(s: f32) -> Instant {
     Instant::now() - Duration::from_secs_f32(s)
@@ -36,16 +40,33 @@ fn row(id: i64, min: i64, task: &str, outcome: &str, live: bool, steps: u32) -> 
         cached_tokens: 700 * steps as u64,
         output_tokens: 110 * steps as u64,
         error: None,
+        answer: String::new(),
     }
 }
 
-/// The open flight in the history demo.
+/// A text the person asked for, longer than the card.
+const DRAFT: &str = "Subject: Friday works\n\nHi Marta,\n\nFriday at 10 works for me. I have \
+moved the numbers for March into the deck and added a slide on returns, since you asked about \
+them last time.\n\nThree things I would like to settle when we meet: who signs off the budget \
+for April, whether the new packaging goes to all shops or only the two in Kraków, and when the \
+next stock count should be.\n\nIf you have a moment before then, slide 7 is the one to look at. \
+The drop in week 11 is the closed shop, not the campaign.\n\nSee you on Friday,\nPiotr";
+
+/// The open flight in the demo of the flights page.
 pub fn detail(rows: &[FlightRow], id: i64) -> Option<FlightDetail> {
     let flight = rows.iter().find(|r| r.id == id)?.clone();
-    let a = |wp: u32, line: &str, verdict: &str| ActionRow {
+    if flight.actions == 0 {
+        return Some(FlightDetail {
+            flight,
+            waypoints: Vec::new(),
+            actions: Vec::new(),
+        });
+    }
+    let a = |wp: u32, line: &str, deed: &str, verdict: &str| ActionRow {
         step: wp,
         waypoint: Some(wp),
         line: line.into(),
+        deed: deed.into(),
         tier: "tree".into(),
         class: "safe".into(),
         verdict: verdict.into(),
@@ -67,11 +88,15 @@ pub fn detail(rows: &[FlightRow], id: i64) -> Option<FlightDetail> {
             },
         ],
         actions: vec![
-            a(1, "key win", "go"),
-            a(1, "type \"outlook\\n\"", "go"),
-            a(2, "click e14  · Reply", "go"),
-            a(2, "type e9 \"Hi Marta, Friday works for me\"", "go"),
-            a(2, "click e21  · Send", "approved"),
+            a(1, "open \"Outlook\"", "Opens “Outlook”", "go"),
+            a(2, "click e14", "Clicks “Reply”", "go"),
+            a(
+                2,
+                "type e9 \"Hi Marta, Friday works for me\"",
+                "Types “Hi Marta, Friday works for me” into “Message”",
+                "go",
+            ),
+            a(2, "click e21", "Clicks “Send”", "approved"),
         ],
         flight,
     })
@@ -82,24 +107,30 @@ impl WingmodeApp {
         self.task = "Reply to Marta that Friday works and attach the deck".into();
         self.typed = self.task.clone();
         self.start_now = false;
-        self.panel = Panel::Log;
-        self.settings.onboarded = true;
-        self.settings.live = which != "preview";
+        self.card = true;
+        // Nothing of the person's own is on show: demos end up in screenshots.
+        self.settings = Settings {
+            onboarded: true,
+            live: which != "preview",
+            ..Settings::default()
+        };
+        self.setup = Setup::new(&self.settings);
+        if let Ok(s) = &mut self.setup {
+            s.key = Some("sk-ant-made-up-key-0000".into());
+            s.key_from = KeyFrom::Stored;
+        }
         self.log = Log {
             task: self.task.clone(),
             model: "claude-haiku-5-5".into(),
             live: true,
             step: 6,
-            max_steps: 15,
+            price: catalog::price_of("claude-haiku-5-5"),
             started: Some(ago(14.2)),
             waypoints: vec![
                 Waypoint {
                     n: 1,
                     text: "Open Outlook".into(),
-                    actions: vec![
-                        Line::at("key win", ago(13.9)),
-                        Line::at("type \"outlook\\n\"", ago(13.5)),
-                    ],
+                    actions: vec![Line::at("Opens “Outlook”", ago(13.9))],
                     started: ago(14.0),
                     took: Some(2.1),
                 },
@@ -107,9 +138,9 @@ impl WingmodeApp {
                     n: 2,
                     text: "Find Marta's thread".into(),
                     actions: vec![
-                        Line::at("click e7  · Search", ago(11.5)),
-                        Line::at("type e7 \"Marta deck\"", ago(10.9)),
-                        Line::at("click e31  · Re: Q1 review", ago(8.0)),
+                        Line::at("Clicks “Search”", ago(11.5)),
+                        Line::at("Types “Marta deck”, then presses Enter", ago(10.9)),
+                        Line::at("Clicks “Re: Q1 review”", ago(8.0)),
                     ],
                     started: ago(11.9),
                     took: Some(5.4),
@@ -118,8 +149,11 @@ impl WingmodeApp {
                     n: 3,
                     text: "Write the reply".into(),
                     actions: vec![
-                        Line::at("click e14  · Reply", ago(5.9)),
-                        Line::at("type e9 \"Hi Marta, Friday works for me…\"", ago(4.0)),
+                        Line::at("Clicks “Reply”", ago(5.9)),
+                        Line::at(
+                            "Types “Hi Marta, Friday works for me” into “Message”",
+                            ago(4.0),
+                        ),
                     ],
                     started: ago(6.5),
                     took: None,
@@ -139,7 +173,7 @@ impl WingmodeApp {
             "Find the cheapest train to Kraków on Friday morning".into(),
             "Open Notepad and write a shopping list for pancakes".into(),
         ];
-        self.history.rows = vec![
+        self.flights.rows = vec![
             row(
                 42,
                 3,
@@ -206,45 +240,47 @@ impl WingmodeApp {
                 self.hold = Some(HoldRequest::detached(
                     RiskClass::Send,
                     "Send this reply to Marta Nowak?",
-                    Some("click e21  · Send"),
-                    3,
+                    "Clicks “Send”",
                 ));
-                self.focus_cancel = true;
             }
             "done" => {
-                self.panel = Panel::None;
                 self.log.step = 9;
                 self.log.waypoints[2].took = Some(4.8);
                 self.log.waypoints[2]
                     .actions
-                    .push(Line::at("click e21  · Send  · you approved", ago(1.0)));
+                    .push(Line::at("Clicks “Send”", ago(1.0)));
                 self.log.ended = Some(19.6);
                 self.log.log_id = Some(42);
-                self.log.said.push(Line::at(
-                    "Replied to Marta with the deck attached.",
-                    ago(0.8),
-                ));
+                self.log.answer = "Replied to Marta with the deck attached.".into();
                 self.log.ending = Some(Ending::ok("Done in 9 steps, 11 actions.", None));
+            }
+            "answer" => {
+                self.log.task = "Draft a mail to Marta about Friday, do not send it".into();
+                self.log.step = 1;
+                self.log.waypoints.clear();
+                self.log.ended = Some(4.2);
+                self.log.log_id = Some(43);
+                self.log.answer = DRAFT.into();
+                self.log.ending = Some(Ending::ok("Done in 1 step, 0 actions.", None));
             }
             "error" => {
                 self.log.step = 2;
                 self.log.waypoints.truncate(1);
                 self.log.ended = Some(3.1);
-                self.log.ending = Some(friendly_error(
-                    "model request failed: Claude: 401 Unauthorized: invalid x-api-key",
-                ));
+                let e = ServiceError::new("Claude", Trouble::Key, "HTTP 401");
+                self.log.ending = Some(error_ending(&e.into()));
             }
             "preview" => {
+                self.show_trace = true;
                 self.log.live = false;
                 self.log.step = 1;
                 self.log.waypoints.clear();
                 self.log.show_plan(vec![
-                    "wp \"Open Outlook\"".into(),
-                    "key win".into(),
-                    "type \"outlook\\n\"".into(),
-                    "wait 900ms".into(),
-                    "wp \"Find Marta's thread\"".into(),
-                    "click e7".into(),
+                    PlanLine::Step("Open Outlook".into()),
+                    PlanLine::Act("Opens “Outlook”".into()),
+                    PlanLine::Step("Find Marta's thread".into()),
+                    PlanLine::Act("Clicks “Search”".into()),
+                    PlanLine::Act("Types “Marta deck”, then presses Enter".into()),
                 ]);
                 self.log.ended = Some(1.2);
                 self.log.usage = Usage {
@@ -257,56 +293,97 @@ impl WingmodeApp {
                     Some(Fix::RunLive),
                 ));
             }
-            "idle" => {
-                self.panel = Panel::None;
+            "idle" | "idle-hover" => {
+                self.card = false;
                 self.task.clear();
                 self.typed.clear();
-                self.recents.clear();
-                self.idle_pinned = false;
-                self.idle_hover = false;
-                self.focus_task = false;
-                self.demo_force_reveal = Some(0.0);
-                self.hide_after_first = true;
+                self.hovered = which == "idle-hover";
             }
-            "idle-hover" => {
-                self.panel = Panel::None;
+            "notice" => {
+                self.card = false;
                 self.task.clear();
                 self.typed.clear();
-                self.recents.clear();
-                self.idle_pinned = true;
-                self.idle_hover = true;
-                self.demo_force_reveal = Some(1.0);
-                self.hide_after_first = true;
+                self.point_at_island();
             }
-            "flying" => {
-                self.panel = Panel::None;
-                self.demo_flying = true;
+            "flying" => self.demo_flying = true,
+            w if w.starts_with("settings") => {
+                self.settings.deny = vec!["Signal".into(), "payroll".into(), "mybank.com".into()];
+                self.demo_page(match w {
+                    "settings-flight" => Tab::Flight,
+                    "settings-safety" => Tab::Safety,
+                    "settings-tools" | "settings-tools-none" => Tab::Tools,
+                    "settings-voice" => Tab::Voice,
+                    "settings-app" => Tab::App,
+                    "settings-privacy" => Tab::Privacy,
+                    "settings-checkup" => Tab::Checkup,
+                    _ => Tab::Model,
+                });
+                if w == "settings-tools-none" {
+                    self.page.tools = Default::default();
+                }
             }
-            "settings" => self.panel = Panel::Settings,
             w if w.starts_with("voice") => self.demo_voice(w),
             "history" => {
-                self.panel = Panel::History;
-                self.history.open = Some(42);
-                self.history.detail = detail(&self.history.rows, 42);
+                self.demo_page(Tab::Flights);
+                self.flights.open = Some(42);
+                self.flights.detail = detail(&self.flights.rows, 42);
+            }
+            "history-answer" => {
+                self.demo_page(Tab::Flights);
+                let mut draft = row(
+                    43,
+                    1,
+                    "Draft a mail to Marta about Friday, do not send it",
+                    "done",
+                    true,
+                    1,
+                );
+                draft.actions = 0;
+                draft.answer = DRAFT.into();
+                self.flights.rows.insert(0, draft);
+                self.show_flight(43);
+            }
+            "history-none" => {
+                self.demo_page(Tab::Flights);
+                self.flights.rows.clear();
             }
             "recents" => {
-                self.panel = Panel::None;
-                self.task.clear();
-                self.typed.clear();
+                self.card = false;
                 self.recall = Some(1);
-                self.idle_pinned = true;
+                self.task = self.recents[1].clone();
+                self.typing = true;
+            }
+            "type" | "type-only" | "type-empty" => {
+                self.stay_in = (which == "type-only").then(|| "Notepad".into());
+                self.card = false;
+                self.task = match which {
+                    "type-empty" => String::new(),
+                    _ => "Write a shopping list for pancakes".into(),
+                };
+                self.typing = true;
             }
             w if w.starts_with("welcome") => {
-                self.panel = Panel::Welcome;
+                self.demo_page(Tab::Model);
+                self.window = Some(Window::Welcome);
                 self.settings.onboarded = false;
-                self.welcome_step = match w {
+                let step = match w {
                     "welcome2" => 1,
                     "welcome3" => 2,
+                    "welcome4" => 3,
                     _ => 0,
                 };
-                self.task.clear();
+                self.welcome.go(step, 0.0);
             }
             _ => self.demo_flying = true,
         }
+    }
+
+    /// Opens the window on `tab`, with the Island at rest.
+    pub(super) fn demo_page(&mut self, tab: Tab) {
+        self.card = false;
+        self.task.clear();
+        self.typed.clear();
+        self.window = Some(Window::Pages);
+        self.open_tab(tab);
     }
 }
