@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 
 pub mod action;
+mod deed;
 pub mod error;
 pub mod frame;
 pub mod geometry;
