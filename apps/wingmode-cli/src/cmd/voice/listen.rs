@@ -1,90 +1,15 @@
+//! Trying out and timing speech to text. Needs the speech library (the `voice` feature).
+
 use std::io::Write;
 use std::path::PathBuf;
 use std::process::ExitCode;
-use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, bail};
-use clap::Subcommand;
 use wingmode_voice::{Parakeet, Recorder, model, stt};
 
-use crate::term::{ice, muted, percentiles, volt};
-
-#[derive(Subcommand)]
-pub enum VoiceCmd {
-    /// Is the voice model installed, and where.
-    Status,
-    /// Download NVIDIA Parakeet TDT 0.6B v3 (about 490 MB) for local speech to text.
-    Install,
-    /// Delete the downloaded voice model.
-    Remove,
-    /// Transcribe a WAV file, or speak into the microphone for a few seconds.
-    Test {
-        /// A 16-bit PCM WAV file. Default: a sample shipped with the model.
-        #[arg(long)]
-        wav: Option<PathBuf>,
-        /// Record this many seconds from the microphone instead.
-        #[arg(long)]
-        secs: Option<f64>,
-    },
-}
-
-pub fn run(what: VoiceCmd) -> anyhow::Result<ExitCode> {
-    match what {
-        VoiceCmd::Status => {
-            match model::installed() {
-                Some(d) => println!("  {}  {}", volt("installed"), d.display()),
-                None => println!(
-                    "  {}  run {} to download it (about 490 MB)",
-                    muted("not installed"),
-                    ice("wingmode voice install")
-                ),
-            }
-            Ok(ExitCode::SUCCESS)
-        }
-        VoiceCmd::Install => install(),
-        VoiceCmd::Remove => {
-            model::uninstall()?;
-            println!("  Voice model removed.");
-            Ok(ExitCode::SUCCESS)
-        }
-        VoiceCmd::Test { wav, secs } => test(wav, secs),
-    }
-}
-
-fn install() -> anyhow::Result<ExitCode> {
-    if let Some(d) = model::installed() {
-        println!("  Already installed in {}", d.display());
-        return Ok(ExitCode::SUCCESS);
-    }
-    println!("  Downloading {}", muted(model::URL));
-    let t0 = Instant::now();
-    let mut last = Instant::now() - Duration::from_secs(1);
-    let cancel = AtomicBool::new(false);
-    let dir = model::install(
-        |done, total| {
-            if last.elapsed() >= Duration::from_millis(250) || done == total {
-                last = Instant::now();
-                let mb = |b: u64| b as f64 / 1_048_576.0;
-                print!(
-                    "\r  {:>5.1}%  {:>6.1} / {:.1} MB",
-                    done as f64 * 100.0 / total.max(1) as f64,
-                    mb(done),
-                    mb(total)
-                );
-                let _ = std::io::stdout().flush();
-            }
-        },
-        &cancel,
-    )?;
-    println!(
-        "\n  {}  {} in {:.0} s",
-        volt("installed"),
-        dir.display(),
-        t0.elapsed().as_secs_f64()
-    );
-    Ok(ExitCode::SUCCESS)
-}
+use crate::cmd::bench::Row;
+use crate::term::{ice, muted};
 
 fn load() -> anyhow::Result<Parakeet> {
     let Some(dir) = model::installed() else {
@@ -99,7 +24,7 @@ fn load() -> anyhow::Result<Parakeet> {
     Ok(p)
 }
 
-fn test(wav: Option<PathBuf>, secs: Option<f64>) -> anyhow::Result<ExitCode> {
+pub fn test(wav: Option<PathBuf>, secs: Option<f64>) -> anyhow::Result<ExitCode> {
     let parakeet = load()?;
     let (rate, samples) = if let Some(secs) = secs {
         let rec = Recorder::start()?;
@@ -170,7 +95,7 @@ fn test(wav: Option<PathBuf>, secs: Option<f64>) -> anyhow::Result<ExitCode> {
 }
 
 /// `wingmode bench voice`: recognition latency on a WAV file.
-pub fn bench(runs: u32, wav: Option<PathBuf>) -> anyhow::Result<ExitCode> {
+pub fn bench(runs: u32, wav: Option<PathBuf>) -> anyhow::Result<Row> {
     let parakeet = load()?;
     let path = match wav {
         Some(p) => p,
@@ -178,19 +103,11 @@ pub fn bench(runs: u32, wav: Option<PathBuf>) -> anyhow::Result<ExitCode> {
     };
     let (rate, samples) = stt::read_wav(&path)?;
     parakeet.transcribe(rate, &samples); // warm up
-    let mut ms: Vec<f64> = (0..runs.max(1))
+    let ms: Vec<f64> = (0..runs.max(1))
         .map(|_| parakeet.transcribe(rate, &samples).took.as_secs_f64() * 1000.0)
         .collect();
     let audio = samples.len() as f64 / f64::from(rate.max(1));
-    let (p50, p95) = percentiles(&mut ms);
-    println!(
-        "  {:<28} p50 {p50:>7.1} ms   p95 {p95:>7.1} ms   n={:<4} {}",
-        "parakeet tdt 0.6b v3 int8",
-        ms.len(),
-        muted(&format!(
-            "{audio:.1} s audio, {:.0}x real time",
-            audio * 1000.0 / p50.max(1e-6)
-        ))
-    );
-    Ok(ExitCode::SUCCESS)
+    Ok(Row::of("End of speech to words", ms)
+        .target(250.0)
+        .note(format!("{audio:.1} s of speech, Parakeet TDT 0.6B v3")))
 }
