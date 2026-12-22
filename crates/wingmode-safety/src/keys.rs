@@ -73,10 +73,8 @@ pub(crate) fn enter_here(ctx: &Context, at: Option<&Element>, w: Written<'_>) ->
     if !e.is_field() && e.kind() != Kind::Label {
         return press(e, ctx);
     }
-    let line = w.line.or(ctx.typed_here.as_deref());
-    if code::runs_from_palette(e, line, ctx) {
-        let line = line.unwrap_or_default();
-        return Assessment::command(line, "this command of the editor runs something");
+    if let Some(r) = code::palette(e, w, ctx) {
+        return r;
     }
     let browser = ctx.app_in(BROWSERS);
     if let Some(r) = commands::browser_bar(ctx, e, w) {

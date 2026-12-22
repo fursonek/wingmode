@@ -2,11 +2,11 @@
 
 use wingmode_core::{Chord, Key, Modifier, RiskClass};
 
-use crate::commands::UNSEEN;
-use crate::context::{Context, Element};
+use crate::commands::{Then, UNSEEN, Written};
+use crate::context::{Context, Element, Kind};
 use crate::lists::*;
 use crate::risk::Assessment;
-use crate::words::{mentions, norm};
+use crate::words::{mentions, names, norm};
 
 /// A notebook, in a browser or an editor: Enter with a modifier runs the cell.
 fn is_notebook(ctx: &Context) -> bool {
@@ -84,11 +84,53 @@ fn spoken(c: &Chord) -> String {
     keys.join("+")
 }
 
-/// Enter in the command box of an editor: `>Tasks: Run Task`.
-pub(crate) fn runs_from_palette(e: &Element, line: Option<&str>, ctx: &Context) -> bool {
-    let line = line.unwrap_or_default().trim_start_matches(UNSEEN);
-    ctx.app_in(EDITORS)
-        && e.is_field()
-        && (line.starts_with('>') || e.name_has(&["command"]))
-        && mentions(line, PALETTE_WORDS).is_some()
+/// Whether `line`, a command of an editor, is known to run nothing. The box finds a command by a
+/// few of its letters, so what is not known may be any.
+fn is_plain_command(line: &str) -> bool {
+    names(line, PALETTE_PLAIN).is_some() && mentions(line, PALETTE_WORDS).is_none()
+}
+
+/// Whether `e` is the box of an editor that finds files and commands, showing its commands.
+fn lists_commands(e: &Element, typed: &str) -> bool {
+    let marked = |t: &str| t.trim_start_matches(UNSEEN).trim_start().starts_with('>');
+    // The text being edited may start with the same sign.
+    let edits = e.is_file() || e.role == "document" || e.name_has(&["not accessible"]);
+    e.is_field()
+        && !edits
+        && (marked(typed) || e.value.as_deref().is_some_and(marked) || e.name_has(&["command"]))
+}
+
+/// Enter in the box of an editor: `>Tasks: Run Task` among its commands, `task build` among its
+/// files.
+pub(crate) fn palette(e: &Element, w: Written<'_>, ctx: &Context) -> Option<Assessment> {
+    if !ctx.app_in(EDITORS) || !e.is_field() {
+        return None;
+    }
+    let typed = w.line.or(ctx.typed_here.as_deref()).unwrap_or_default();
+    let shows = e.value.as_deref().unwrap_or_default().trim();
+    let line = match w.then {
+        Then::AsItStands if !shows.is_empty() => shows.to_string(),
+        Then::Behind(more) if !shows.is_empty() => format!("{shows}{more}"),
+        _ => typed.to_string(),
+    };
+    if lists_commands(e, typed) {
+        let plain = !line.contains(UNSEEN) && is_plain_command(&line);
+        return (!plain)
+            .then(|| Assessment::command(&line, "this command of the editor may run something"));
+    }
+    let runs = !e.is_file() && e.role != "document" && names(&line, &["task", "debug"]).is_some();
+    runs.then(|| Assessment::command(&line, "this starts a task of the project"))
+}
+
+/// A click on a command in the list under that box.
+pub(crate) fn palette_row(e: &Element, ctx: &Context) -> Option<Assessment> {
+    let typed = ctx.typed_here.as_deref().unwrap_or_default();
+    let open = ctx.app_in(EDITORS)
+        && e.kind() == Kind::Picks
+        && ctx
+            .focused
+            .as_ref()
+            .map_or(typed.starts_with('>'), |f| lists_commands(f, typed));
+    (open && !is_plain_command(&e.name))
+        .then(|| Assessment::command(&e.name, "this command of the editor may run something"))
 }

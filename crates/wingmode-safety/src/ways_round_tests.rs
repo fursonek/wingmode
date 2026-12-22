@@ -382,6 +382,65 @@ fn each_program_runs_code_at_keys_of_its_own() {
 }
 
 #[test]
+fn a_command_of_an_editor_asks_unless_it_is_known_to_run_nothing() {
+    let mut code = Context::new("code.exe", "notes.md - Visual Studio Code");
+    let enter = key(&[], Key::Enter);
+    let holding = |name: &str, value: &str| {
+        let mut e = el("edit", name).unwrap();
+        e.value = Some(value.into());
+        Some(e)
+    };
+    let commands = "Type the name of a command to run.";
+    let files = "Search files by name (append : to go to line or @ to go to symbol)";
+    for (name, value, class) in [
+        (commands, ">rrpf", RiskClass::Run),
+        (commands, ">Python: Clear Cache", RiskClass::Run),
+        (commands, ">format document", RiskClass::Safe),
+        (commands, ">View: Toggle Terminal", RiskClass::Safe),
+        (files, ">rrpf", RiskClass::Run),
+        (files, "task build", RiskClass::Run),
+        (files, "debug server", RiskClass::Run),
+        (files, "main.rs", RiskClass::Safe),
+        // A quote in a letter, and a line of a list.
+        (
+            "notes.md, Editor Group 1",
+            "> run the build",
+            RiskClass::Safe,
+        ),
+        ("notes.md, Editor Group 1", "task list", RiskClass::Safe),
+    ] {
+        code.focused = holding(name, value);
+        assert_eq!(fresh(&enter, &code), class, "{name}: {value}");
+    }
+    // The box shows ">" when the letters go in.
+    code.focused = holding(commands, ">");
+    let mut g = Gate::new();
+    asks(
+        &mut g,
+        &key(&[Modifier::Ctrl, Modifier::Shift], Key::Char('p')),
+        &code,
+    );
+    assert_eq!(
+        asks(&mut g, &types("format document\n"), &code),
+        RiskClass::Safe
+    );
+    assert_eq!(asks(&mut g, &types("rrpf\n"), &code), RiskClass::Run);
+
+    let left = click(MouseButton::Left);
+    for (row, class) in [
+        ("Python: Run Python File in Terminal", RiskClass::Run),
+        ("Format Document, Shift+Alt+F", RiskClass::Safe),
+    ] {
+        code.element = el("listitem", row);
+        assert_eq!(fresh(&left, &code), class, "{row}");
+    }
+    // A file in the side bar is only shown.
+    code.focused = el("treeitem", "src");
+    code.element = el("treeitem", "run.py");
+    assert_eq!(fresh(&left, &code), RiskClass::Safe);
+}
+
+#[test]
 fn select_all_in_a_terminal_keeps_the_line() {
     let shell = Context::new("windowsterminal.exe", "PowerShell");
     let mut g = Gate::new();

@@ -3,6 +3,7 @@
 
 use wingmode_core::RiskClass;
 
+use crate::code;
 use crate::commands::{self, Written};
 use crate::context::{Context, Element, Kind};
 use crate::lists::*;
@@ -73,7 +74,7 @@ pub(crate) fn press(e: &Element, ctx: &Context) -> Assessment {
             return r;
         }
     }
-    if let Some(r) = commands::browser_item(e, ctx) {
+    if let Some(r) = commands::browser_item(e, ctx).or_else(|| code::palette_row(e, ctx)) {
         return r;
     }
     let find: fn(&str, &[&'static str]) -> Option<&'static str> = match e.kind() {

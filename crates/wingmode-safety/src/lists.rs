@@ -1362,7 +1362,53 @@ pub const NOTEBOOK_HOSTS: &[&str] = &[
     "observablehq.com",
 ];
 
-/// Commands of an editor that run something.
+/// How the commands of an editor start that change its look or the text in front.
+pub const PALETTE_PLAIN: &[&str] = &[
+    "add line comment",
+    "add selection to",
+    "change end of line sequence",
+    "change file encoding",
+    "change language mode",
+    "close",
+    "color theme",
+    "convert indentation",
+    "copy line",
+    "editor font",
+    "file: close",
+    "file: compare",
+    "file: copy path",
+    "file: new",
+    "file: open",
+    "file: save",
+    "file: reveal",
+    "find",
+    "fold",
+    "format document",
+    "format selection",
+    "go back",
+    "go forward",
+    "go to",
+    "help:",
+    "join lines",
+    "move line",
+    "notifications:",
+    "organize imports",
+    "preferences:",
+    "replace",
+    "save",
+    "search:",
+    "select all",
+    "sort lines",
+    "split editor",
+    "toggle",
+    "transform to",
+    "trim trailing whitespace",
+    "unfold",
+    "view:",
+    "zoom",
+];
+
+/// Words for running something, wherever they stand in a command of an editor.
 pub const PALETTE_WORDS: &[&str] = &[
     "run", "start", "debug", "build", "execute", "install", "task", "tasks",
 ];
