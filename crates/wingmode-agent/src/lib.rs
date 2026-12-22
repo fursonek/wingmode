@@ -6,9 +6,11 @@ pub mod logbook;
 pub mod loop_v0;
 pub mod reflex;
 pub mod settle;
+pub mod trace;
 
 pub use logbook::Logbook;
 pub use loop_v0::{
     FlightEvent, FlightOptions, FlightReport, Operator, Outcome, TierPolicy, Verdict, fly,
 };
-pub use wingmode_safety::{PhysicalApproval, ReviewRequest};
+pub use trace::Trace;
+pub use wingmode_safety::{PhysicalApproval, Policy, ReviewRequest};
