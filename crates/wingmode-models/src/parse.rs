@@ -184,6 +184,32 @@ fn is_prose(line: &str) -> bool {
     (first_upper && words >= 2) || (sentence_end && words >= 4)
 }
 
+/// Longest arguments of a `tool` line.
+const MAX_TOOL_ARGS: usize = 20_000;
+
+/// `tool files.read {"path": "C:/notes.txt"}`: the rest of the line is a JSON object, kept in
+/// its shortest form, so what the person approves is what runs.
+fn parse_tool(rest: &str) -> Result<Action, String> {
+    let (name, args) = match rest.split_once(|c: char| c.is_whitespace() || c == '{') {
+        Some((name, _)) => (name, rest[name.len()..].trim()),
+        None => (rest, ""),
+    };
+    let ok = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '/');
+    if name.is_empty() || !name.chars().all(ok) {
+        return Err("tool needs the name of a tool from the list".into());
+    }
+    if args.len() > MAX_TOOL_ARGS {
+        return Err("the arguments of a tool are too long".into());
+    }
+    let args = if args.is_empty() { "{}" } else { args };
+    let args: serde_json::Map<String, serde_json::Value> = serde_json::from_str(args)
+        .map_err(|e| format!("tool needs its arguments as a JSON object: {e}"))?;
+    Ok(Action::Tool {
+        name: name.into(),
+        args: serde_json::Value::Object(args).to_string(),
+    })
+}
+
 /// Parses one line. Returns `Ok(None)` for blank lines and Markdown code fences, which some
 /// models wrap their output in.
 pub fn parse_line(line: &str) -> Result<Option<Action>, String> {
@@ -195,6 +221,9 @@ pub fn parse_line(line: &str) -> Result<Option<Action>, String> {
     // the line as the text rather than stop the flight.
     if let Some((verb, text)) = trimmed.split_once(char::is_whitespace) {
         let text = text.trim();
+        if verb.eq_ignore_ascii_case("tool") {
+            return parse_tool(text).map(Some);
+        }
         if !text.starts_with('"') && !text.is_empty() {
             match verb.to_ascii_lowercase().as_str() {
                 "wp" | "say" | "note" => {
@@ -508,6 +537,29 @@ mod tests {
             }
         );
         assert_eq!(p("done"), Action::Done);
+    }
+
+    #[test]
+    fn tool_lines_take_a_json_object() {
+        let tool = |name: &str, args: &str| Action::Tool {
+            name: name.into(),
+            args: args.into(),
+        };
+        assert_eq!(
+            p(r#"tool files.read { "n": 2,  "path": "C:\\a b.txt" }"#),
+            tool("files.read", r#"{"n":2,"path":"C:\\a b.txt"}"#)
+        );
+        assert_eq!(p("tool clock.now"), tool("clock.now", "{}"));
+        assert_eq!(p("tool clock.now{}"), tool("clock.now", "{}"));
+        for bad in [
+            "tool",
+            "tool files.read C:/a.txt",
+            "tool files.read [1]",
+            "tool files.read {\"path\": ",
+            "tool \"files read\" {}",
+        ] {
+            assert!(parse_line(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]
