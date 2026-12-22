@@ -208,6 +208,10 @@ fn space(ctx: &Context) -> Assessment {
 fn letter(k: char, ctx: &Context) -> Assessment {
     let on_page = |e: &Element| ctx.app_in(BROWSERS) && e.in_page;
     match &ctx.focused {
+        Some(e) if ctx.app_in(FILE_MANAGERS) && e.role == "menuitem" => Assessment::of(
+            RiskClass::Run,
+            "a letter picks from this menu, and Wingmode cannot tell what",
+        ),
         Some(e)
             if e.kind() == Kind::Acts
                 && answers(k)
@@ -244,7 +248,10 @@ pub(crate) fn typed_at_button(text: &str, ctx: &Context) -> Assessment {
     if text.contains(' ') && (presses || text.trim().is_empty()) {
         r = r.max(space(ctx));
     }
-    match text.chars().find(|c| answers(*c)) {
+    // The one that answers, or any: a menu takes them all.
+    let mut letters = text.chars().filter(|c| c.is_alphanumeric());
+    let first = letters.clone().next();
+    match letters.find(|c| answers(*c)).or(first) {
         Some(k) if presses => r.max(letter(k, ctx)),
         _ => r,
     }

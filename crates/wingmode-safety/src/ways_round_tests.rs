@@ -377,3 +377,14 @@ fn opening_an_uninstaller_asks_wherever_the_word_stands() {
         assert_eq!(fresh(&Action::Open(app.into()), &here), class, "{app}");
     }
 }
+
+#[test]
+fn a_letter_in_the_menu_of_a_file_asks() {
+    let mut menu = Context::new("explorer.exe", "Downloads - File Explorer");
+    menu.focused = el("menuitem", "Open");
+    assert_eq!(fresh(&key(&[], Key::Char('d')), &menu), RiskClass::Run);
+    assert_eq!(fresh(&types("d"), &menu), RiskClass::Run);
+    // Among the files it goes to a name.
+    menu.focused = el("listitem", "notes.txt");
+    assert_eq!(fresh(&key(&[], Key::Char('d')), &menu), RiskClass::Safe);
+}
