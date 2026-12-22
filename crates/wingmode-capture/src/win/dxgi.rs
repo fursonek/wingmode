@@ -22,6 +22,11 @@ use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::core::Interface;
 use wingmode_core::{Error, Frame, MonitorId, MonitorInfo, Rect, Result, ScreenSource};
 
+use super::GdiCapture;
+
+/// How long [`DxgiCapture::latest`] waits for the first frame of a new duplication.
+const FIRST_FRAME: Duration = Duration::from_millis(500);
+
 fn err(context: &str, e: windows::core::Error) -> Error {
     Error::Capture(format!("{context}: {e}"))
 }
@@ -181,19 +186,14 @@ impl DxgiCapture {
     }
 
     /// Recreates the duplication after `DXGI_ERROR_ACCESS_LOST` (mode change, lock screen,
-    /// secure desktop).
+    /// secure desktop). The last frame is dropped: it shows the screen before all that.
     fn reopen(&mut self) -> Result<()> {
         let out = outputs()?
             .into_iter()
             .find(|o| o.info.name == self.info.name)
             .ok_or_else(|| Error::Capture(format!("monitor {} disappeared", self.info.name)))?;
-        let fresh = Self::open(out)?;
-        let same_size =
-            self.info.bounds.w == fresh.info.bounds.w && self.info.bounds.h == fresh.info.bounds.h;
-        let last = if same_size { self.last.take() } else { None };
         let seq = self.seq;
-        *self = fresh;
-        self.last = last;
+        *self = Self::open(out)?;
         self.seq = seq;
         Ok(())
     }
@@ -499,13 +499,15 @@ impl ScreenSource for DxgiCapture {
         if let Some(f) = &self.last {
             return Ok(f.clone());
         }
-        let deadline = Instant::now() + Duration::from_secs(2);
+        // A new duplication starts with the whole picture, unless nothing at all moves.
+        let deadline = Instant::now() + FIRST_FRAME;
         while Instant::now() < deadline {
-            if let Some(f) = self.acquire(Duration::from_millis(100))? {
+            if let Some(f) = self.acquire(Duration::from_millis(50))? {
                 return Ok(f);
             }
         }
-        Err(Error::Capture("no frame arrived within 2 s".into()))
+        tracing::debug!("no first frame; copying the still screen with GDI");
+        GdiCapture::for_monitor(self.info.clone())?.latest()
     }
 }
 
