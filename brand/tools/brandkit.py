@@ -67,37 +67,5 @@ save('wingmode-app-icon.svg', svg(256, 256,
     f'<rect width="256" height="256" rx="58" fill="{VOID}"/><rect x="1" y="1" width="254" height="254" rx="57" fill="none" stroke="#232b38" stroke-width="2"/>'
     + mark(INK, VOLT, 48, 48, 1.6)))
 
-# Key visual / GitHub social preview, 1280x640.
-def keyvisual(W=1280, H=640):
-    _mid[0] = 0
-    out = [f'<rect width="{W}" height="{H}" fill="{VOID}"/>']
-    # HUD dot grid
-    dots = []
-    for gx in range(40, W, 40):
-        for gy in range(40, H, 40):
-            dots.append(f'M{gx} {gy}h0')
-    out.append(f'<path d="{" ".join(dots)}" stroke="#1b2230" stroke-width="3" stroke-linecap="round"/>')
-    # flight path of the cursor: waypoints with readouts
-    wps = [(700, 560), (820, 430), (760, 300), (930, 250), (1010, 150)]
-    path = f'M{wps[0][0]} {wps[0][1]} C 780 520, 860 470, {wps[1][0]} {wps[1][1]} S 700 340, {wps[2][0]} {wps[2][1]} S 870 270, {wps[3][0]} {wps[3][1]} S 990 190, {wps[4][0]} {wps[4][1]}'
-    out.append(f'<path d="{path}" fill="none" stroke="{ICE}" stroke-width="2" stroke-dasharray="2 8" stroke-linecap="round" opacity=".9"/>')
-    labels = ['open  Finder', 'select  14 files', 'rename  by date', 'move  ~/Pictures']
-    for i, (x, y) in enumerate(wps[:-1]):
-        out.append(f'<circle cx="{x}" cy="{y}" r="9" fill="{VOID}" stroke="{ICE}" stroke-width="2"/><circle cx="{x}" cy="{y}" r="3" fill="{ICE}"/>')
-        p, _ = text(f'{i+1:02d}  {labels[i]}', MONO, MONOW, 15, x + 20, y + 5, fill=MUTED)
-        out.append(p)
-    # the formation, big, at the end of the path
-    out.append(mark(INK, VOLT, 990, 60, 1.9))
-    # corner brackets (screen ring language)
-    b = 28; m = 40; c = VOLT
-    for (x, y, dx, dy) in [(m, m, 1, 1), (W-m, m, -1, 1), (m, H-m, 1, -1), (W-m, H-m, -1, -1)]:
-        out.append(f'<path d="M{x} {y+dy*b} V{y} H{x+dx*b}" fill="none" stroke="{c}" stroke-width="4"/>')
-    # type
-    p, _ = text('LET IT', ARCH, DISPLAY, 112, 96, 250, track=-0.01, fill=INK); out.append(p)
-    p, _ = text('FLY.', ARCH, DISPLAY, 112, 96, 362, track=-0.01, fill=VOLT); out.append(p)
-    p, _ = text('Wingmode is the open-source agent that', ARCH, TEXTW, 26, 96, 446, fill=INK); out.append(p)
-    p, _ = text('drives your desktop by voice.', ARCH, TEXTW, 26, 96, 482, fill=INK); out.append(p)
-    p, _ = text('WINGMODE.DEV   ·   MACOS  WINDOWS  LINUX', MONO, MONOW, 15, 96, 568, track=0.06, fill=MUTED); out.append(p)
-    return svg(W, H, ''.join(out))
-save('wingmode-social.svg', keyvisual())
+# The link card (wingmode-social.svg) comes from readme_art.py, with the README's banner.
 print('lockup width', W)
