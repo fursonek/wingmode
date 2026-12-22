@@ -2,9 +2,9 @@
 
 use std::sync::Arc;
 
-use eframe::egui::{
-    self, Color32, FontData, FontDefinitions, FontFamily, FontId, Stroke, TextStyle, Visuals,
-};
+use egui::epaint::text::{FallbackRequest, FontInsert};
+use egui::{Color32, FontData, FontDefinitions, FontFamily, FontId, Stroke, TextStyle, Visuals};
+use wingmode_overlay::system_fonts;
 use wingmode_theme::{Rgb, fonts, night};
 
 pub const fn c(rgb: Rgb) -> Color32 {
@@ -21,6 +21,8 @@ pub const INK_MUTED: Color32 = c(night::INK_MUTED);
 pub const ON_INK: Color32 = c(night::ON_INK);
 pub const VOLT: Color32 = c(night::VOLT);
 pub const ICE: Color32 = c(night::ICE);
+pub const OK: Color32 = c(night::OK);
+pub const AMBER: Color32 = c(night::AMBER);
 pub const DANGER: Color32 = c(night::DANGER);
 pub const ON_DANGER: Color32 = c(night::ON_DANGER);
 
@@ -29,9 +31,6 @@ pub fn display() -> FontFamily {
 }
 pub fn sans_semibold() -> FontFamily {
     FontFamily::Name("sans-semibold".into())
-}
-pub fn mono_semibold() -> FontFamily {
-    FontFamily::Name("mono-semibold".into())
 }
 
 pub fn sans(size: f32) -> FontId {
@@ -43,52 +42,37 @@ pub fn sans_bold(size: f32) -> FontId {
 pub fn mono(size: f32) -> FontId {
     FontId::new(size, FontFamily::Monospace)
 }
-pub fn mono_bold(size: f32) -> FontId {
-    FontId::new(size, mono_semibold())
-}
 pub fn display_font(size: f32) -> FontId {
     FontId::new(size, display())
 }
 
-pub fn install(ctx: &egui::Context) {
-    let mut defs = FontDefinitions::default();
-    let mut add = |name: &str, bytes: &'static [u8]| {
+/// The brand's fonts; for a letter they lack, the system's.
+fn install_fonts(ctx: &egui::Context) {
+    let mut defs = FontDefinitions::empty();
+    for (family, name, bytes) in [
+        (FontFamily::Proportional, "archivo", fonts::SANS_REGULAR),
+        (sans_semibold(), "archivo-semibold", fonts::SANS_SEMIBOLD),
+        (display(), "archivo-expanded", fonts::DISPLAY_EXTRABOLD),
+        (FontFamily::Monospace, "geist-mono", fonts::MONO_REGULAR),
+    ] {
         defs.font_data
-            .insert(name.to_string(), Arc::new(FontData::from_static(bytes)));
-    };
-    add("archivo", fonts::SANS_REGULAR);
-    add("archivo-semibold", fonts::SANS_SEMIBOLD);
-    add("archivo-expanded", fonts::DISPLAY_EXTRABOLD);
-    add("geist-mono", fonts::MONO_REGULAR);
-    add("geist-mono-semibold", fonts::MONO_SEMIBOLD);
-
-    // Keep egui's own fonts as fallbacks for symbols the brand fonts lack.
-    let fallback_sans = defs
-        .families
-        .get(&FontFamily::Proportional)
-        .cloned()
-        .unwrap_or_default();
-    let fallback_mono = defs
-        .families
-        .get(&FontFamily::Monospace)
-        .cloned()
-        .unwrap_or_default();
-    let with = |first: &str, rest: &[String]| {
-        let mut v = vec![first.to_string()];
-        v.extend(rest.iter().cloned());
-        v
-    };
-    defs.families
-        .insert(FontFamily::Proportional, with("archivo", &fallback_sans));
-    defs.families
-        .insert(FontFamily::Monospace, with("geist-mono", &fallback_mono));
-    defs.families
-        .insert(sans_semibold(), with("archivo-semibold", &fallback_sans));
-    defs.families
-        .insert(mono_semibold(), with("geist-mono-semibold", &fallback_mono));
-    defs.families
-        .insert(display(), with("archivo-expanded", &fallback_sans));
+            .insert(name.into(), Arc::new(FontData::from_static(bytes)));
+        defs.families.insert(family, vec![name.into()]);
+    }
     ctx.set_fonts(defs);
+    ctx.add_font_provider(Arc::new(|r: &FallbackRequest<'_>| {
+        let bold = matches!(r.family, FontFamily::Name(_));
+        let font = system_fonts::with(r.cluster.chars().next()?, bold)?;
+        Some(FontInsert::new(
+            font.name,
+            FontData::from_static(font.bytes),
+            Vec::new(),
+        ))
+    }));
+}
+
+pub fn install(ctx: &egui::Context) {
+    install_fonts(ctx);
 
     let mut v = Visuals::dark();
     v.override_text_color = Some(INK);
