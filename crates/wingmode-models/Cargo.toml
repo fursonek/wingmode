@@ -9,6 +9,7 @@ publish.workspace = true
 repository.workspace = true
 
 [dependencies]
+wingmode-config.workspace = true
 wingmode-core.workspace = true
 anthropic.workspace = true
 base64.workspace = true
