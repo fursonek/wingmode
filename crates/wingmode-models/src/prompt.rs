@@ -119,6 +119,12 @@ pub struct View<'a> {
     pub tree: Option<&'a str>,
     /// Earlier tasks and the model's sub-task list, already formatted.
     pub board: &'a str,
+    /// The open windows, one per line, front first.
+    pub windows: &'a str,
+    /// The screenshot shows every monitor side by side.
+    pub all_monitors: bool,
+    /// This model points in thousandths of the picture instead of its pixels.
+    pub thousandths: bool,
 }
 
 /// Builds the per-step user message.
@@ -140,8 +146,28 @@ pub fn user_message(
     }
     s.push_str(&format!("\n\nStep {step} of at most {max_steps}. "));
     match view.image {
+        Some((w, h)) if view.all_monitors => s.push_str(&format!(
+            "The screenshot is {w}x{h} pixels and shows every monitor side by side, small: an \
+             overview of what is where. Do not click on it (@x,y is refused on the overview): \
+             bring the window you need to the front with focus, or look; the next screenshot \
+             shows its monitor in full detail.\n"
+        )),
+        Some((w, h)) if view.tree.is_none() => s.push_str(&format!(
+            "The screenshot is {w}x{h} pixels. No accessibility tree this step: there are no \
+             element ids, act with @x,y on the screenshot.\n"
+        )),
         Some((w, h)) => s.push_str(&format!("The screenshot is {w}x{h} pixels.\n")),
         None => s.push_str("No screenshot this step: act by element id.\n"),
+    }
+    if view.thousandths && view.image.is_some() && !view.all_monitors {
+        s.push_str(
+            "In @x,y both numbers run from 0 to 1000 across the screenshot, whatever its size: \
+             @0,0 is its top left corner, @500,500 its centre, @1000,1000 its bottom right.\n",
+        );
+    }
+    if !view.windows.is_empty() {
+        s.push_str("\nOpen windows, front first:\n");
+        s.push_str(view.windows);
     }
     if let Some(t) = view.tree {
         s.push_str("\nAccessibility tree of the window in front:\n");
@@ -222,17 +248,26 @@ mod tests {
             image: Some((1280, 720)),
             tree: None,
             board: "",
+            windows: "- brave.exe \"Gigs - Brave\" (in front)\n",
+            all_monitors: false,
+            thousandths: false,
         };
         let m = user_message("Open Notepad", 2, 15, view, &["key win+r".into()]);
         assert!(m.contains("Step 2 of at most 15"));
         assert!(m.contains("1280x720"));
         assert!(m.contains("key win+r"));
+        assert!(m.contains("Open windows, front first:\n- brave.exe \"Gigs - Brave\" (in front)"));
         let tree_only = View {
             image: None,
             tree: Some("window \"x\" app notepad.exe 10x10\ne1 button \"OK\"\n"),
             board: "",
+            windows: "",
+            all_monitors: false,
+            thousandths: true,
         };
         let m = user_message("t", 1, 15, tree_only, &[]);
+        assert!(!m.contains("0 to 1000"));
+        assert!(!m.contains("Open windows"));
         assert!(m.contains("No screenshot this step"));
         assert!(m.contains("e1 button \"OK\""));
     }
