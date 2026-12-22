@@ -271,6 +271,34 @@ pub fn windows_text(windows: &[WindowInfo]) -> String {
 pub trait UiTree {
     fn snapshot(&mut self, budget: Duration) -> Result<UiSnapshot>;
 
+    /// What is on screen at `p` right now, in any window: the control a click there would
+    /// press. `Ok(None)` when the platform cannot tell.
+    fn element_at(&mut self, _p: Point) -> Result<Option<UiElement>> {
+        Ok(None)
+    }
+
+    /// The element that has the keyboard right now. `Ok(None)` when the platform cannot tell.
+    fn focused(&mut self) -> Result<Option<UiElement>> {
+        Ok(None)
+    }
+
+    /// The visible top-level windows, front first (not Wingmode's own).
+    fn windows(&mut self) -> Vec<WindowInfo> {
+        Vec::new()
+    }
+
+    /// The window a click at `p` would go to, Wingmode's own included. `None` when the
+    /// platform cannot tell.
+    fn window_at(&mut self, _p: Point) -> Option<WindowInfo> {
+        None
+    }
+
+    /// The address of the web page in `w`, a browser's window that is not in front. `None`
+    /// when it cannot be read.
+    fn page_in(&mut self, _w: &WindowInfo) -> Option<String> {
+        None
+    }
+
     /// Attempts to invoke/toggle `el` directly via accessibility patterns (e.g. UIA `Invoke`
     /// or `Toggle`) without moving the mouse. Returns `Ok(true)` when handled natively.
     fn try_invoke(&mut self, _el: &UiElement) -> Result<bool> {
@@ -293,6 +321,21 @@ pub trait UiTree {
 impl<T: UiTree + ?Sized> UiTree for Box<T> {
     fn snapshot(&mut self, budget: Duration) -> Result<UiSnapshot> {
         (**self).snapshot(budget)
+    }
+    fn element_at(&mut self, p: Point) -> Result<Option<UiElement>> {
+        (**self).element_at(p)
+    }
+    fn focused(&mut self) -> Result<Option<UiElement>> {
+        (**self).focused()
+    }
+    fn windows(&mut self) -> Vec<WindowInfo> {
+        (**self).windows()
+    }
+    fn window_at(&mut self, p: Point) -> Option<WindowInfo> {
+        (**self).window_at(p)
+    }
+    fn page_in(&mut self, w: &WindowInfo) -> Option<String> {
+        (**self).page_in(w)
     }
     fn try_invoke(&mut self, el: &UiElement) -> Result<bool> {
         (**self).try_invoke(el)
