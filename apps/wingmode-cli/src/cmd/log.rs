@@ -5,9 +5,10 @@ use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use clap::Subcommand;
+use wingmode_core::escape_untrusted_text;
 use wingmode_flightlog::{FlightDetail, FlightRow, Store};
 
-use crate::term::{danger, ice, muted, volt};
+use crate::term::{danger, ice, muted, text, volt};
 
 #[derive(Subcommand)]
 pub enum LogCmd {
@@ -72,7 +73,7 @@ fn list(store: &Store, limit: u32) -> anyhow::Result<()> {
             "{}  {}  {}  {}",
             muted(&format!("#{:<4}", f.id)),
             outcome(&f),
-            f.task,
+            escape_untrusted_text(&f.task),
             muted(&format!(
                 "· {} · {} · {} actions · {}",
                 if f.live { "fly" } else { "preview" },
@@ -87,7 +88,8 @@ fn list(store: &Store, limit: u32) -> anyhow::Result<()> {
 
 fn show(d: &FlightDetail) {
     let f = &d.flight;
-    println!("{}  {}", muted(&format!("#{}", f.id)), f.task);
+    let task = escape_untrusted_text(&f.task);
+    println!("{}  {task}", muted(&format!("#{}", f.id)));
     println!(
         "{}",
         muted(&format!(
@@ -108,7 +110,11 @@ fn show(d: &FlightDetail) {
             if let Some(n) = wp
                 && let Some(w) = d.waypoints.iter().find(|w| w.n == n)
             {
-                println!("{}  {}", volt(&format!("WP {n:02}")), w.text);
+                println!(
+                    "{}  {}",
+                    volt(&format!("WP {n:02}")),
+                    escape_untrusted_text(&w.text)
+                );
             }
         }
         let verdict = match a.verdict.as_str() {
@@ -122,10 +128,16 @@ fn show(d: &FlightDetail) {
         } else {
             format!(" {}", danger(&a.class))
         };
+        // Old flights have no words for what they did, only the line.
+        let (words, line) = if a.deed.is_empty() {
+            (&a.line, a.tier.clone())
+        } else {
+            (&a.deed, format!("{} · {}", a.line, a.tier))
+        };
         println!(
             "        {}  {}{class}  {}{}",
-            a.line,
-            muted(&a.tier),
+            escape_untrusted_text(words),
+            muted(&escape_untrusted_text(&line)),
             verdict,
             if a.why.is_empty() {
                 String::new()
@@ -139,7 +151,11 @@ fn show(d: &FlightDetail) {
     }
     for w in &d.waypoints {
         if !d.actions.iter().any(|a| a.waypoint == Some(w.n)) {
-            println!("{}  {}", volt(&format!("WP {:02}", w.n)), w.text);
+            println!(
+                "{}  {}",
+                volt(&format!("WP {:02}", w.n)),
+                escape_untrusted_text(&w.text)
+            );
         }
     }
     let end = match &f.error {
@@ -147,6 +163,9 @@ fn show(d: &FlightDetail) {
         None => outcome(f),
     };
     println!("{end}");
+    if !f.answer.is_empty() {
+        println!("\n{}", text(&f.answer, ""));
+    }
 }
 
 pub fn run(what: LogCmd) -> anyhow::Result<ExitCode> {
