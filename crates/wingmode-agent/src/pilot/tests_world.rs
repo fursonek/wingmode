@@ -27,6 +27,8 @@ pub(super) struct World {
     /// The first tries to read the controls that fail.
     pub deaf: u32,
     pub focused: Option<UiElement>,
+    /// The file manager opens at one click.
+    pub one_click: bool,
     /// The wheel breaks.
     pub jammed: bool,
     /// `focus` finds no window.
@@ -63,6 +65,9 @@ impl UiTree for Desk {
         let world = self.0.borrow();
         let there = world.pages.iter().filter(|(at, _)| *at == w.handle);
         there.map(|(_, url)| (*url).into()).collect()
+    }
+    fn opens_on_click(&mut self) -> bool {
+        self.0.borrow().one_click
     }
     fn element_at(&mut self, _: Point) -> Result<Option<UiElement>> {
         Ok(self.0.borrow().under.clone())

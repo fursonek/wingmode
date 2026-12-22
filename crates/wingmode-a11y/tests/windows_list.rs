@@ -16,3 +16,13 @@ fn lists_open_windows() {
     }
     assert!(!w.is_empty());
 }
+
+/// Prints whether Explorer opens files at one click, to compare with its options.
+#[cfg(windows)]
+#[test]
+#[ignore]
+fn tells_how_explorer_opens_files() {
+    use wingmode_core::UiTree;
+    let mut tree = wingmode_a11y::UiaTree::new().unwrap();
+    println!("opens at one click: {}", tree.opens_on_click());
+}

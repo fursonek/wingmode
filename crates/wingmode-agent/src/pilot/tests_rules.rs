@@ -534,3 +534,17 @@ async fn a_letter_on_a_button_asks_when_the_words_around_it_do() {
     let asked = words("Delete this file for good?").await;
     assert!(asked[0].starts_with("delete "), "{asked:?}");
 }
+
+#[tokio::test]
+async fn where_one_click_opens_a_file_one_click_asks() {
+    for (one_click, asks) in [(true, 1), (false, 0)] {
+        let desk = Desk::new("explorer.exe", "Downloads - File Explorer").with(|w| {
+            w.snap.elements = vec![el("listitem", "setup.exe")];
+            w.under = Some(el("listitem", "setup.exe"));
+            w.one_click = one_click;
+        });
+        let mut who = Person::new(true);
+        flight(&desk, &Model::says(&["click e1\ndone"]), &mut who, &opts()).await;
+        assert_eq!(who.asked.len(), asks, "{:?}", who.asked);
+    }
+}

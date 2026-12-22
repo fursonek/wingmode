@@ -441,6 +441,11 @@ pub trait UiTree {
         Vec::new()
     }
 
+    /// Whether one click opens a file, as a setting of the file manager can have it.
+    fn opens_on_click(&mut self) -> bool {
+        false
+    }
+
     /// Attempts to invoke/toggle `el` directly via accessibility patterns (e.g. UIA `Invoke`
     /// or `Toggle`) without moving the mouse. Returns `Ok(true)` when handled natively.
     fn try_invoke(&mut self, _el: &UiElement) -> Result<bool> {
@@ -478,6 +483,9 @@ impl<T: UiTree + ?Sized> UiTree for Box<T> {
     }
     fn pages_in(&mut self, w: &WindowInfo) -> Vec<String> {
         (**self).pages_in(w)
+    }
+    fn opens_on_click(&mut self) -> bool {
+        (**self).opens_on_click()
     }
     fn try_invoke(&mut self, el: &UiElement) -> Result<bool> {
         (**self).try_invoke(el)

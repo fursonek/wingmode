@@ -191,6 +191,10 @@ impl UiTree for UiaTree {
         self.page_addresses(w.handle).unwrap_or_default()
     }
 
+    fn opens_on_click(&mut self) -> bool {
+        desktop::opens_on_click()
+    }
+
     fn try_invoke(&mut self, el: &UiElement) -> Result<bool> {
         if el.is_password || !el.enabled {
             return Ok(false);

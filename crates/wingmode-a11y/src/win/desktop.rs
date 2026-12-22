@@ -131,6 +131,19 @@ pub(super) fn window_at(p: Point) -> Option<WindowInfo> {
     }
 }
 
+/// Whether Explorer opens a file at one click: "Single-click to open an item" in its options.
+pub(super) fn opens_on_click() -> bool {
+    use windows::Win32::UI::Shell::{SHELLSTATEA, SHGetSetSettings, SSF_DOUBLECLICKINWEBVIEW};
+
+    /// `fDoubleClickInWebView`, the sixth flag of the first field.
+    const DOUBLE: i32 = 1 << 5;
+    let mut state = SHELLSTATEA::default();
+    // SAFETY: asks for one flag into a local; nothing is set.
+    unsafe { SHGetSetSettings(Some(&mut state), SSF_DOUBLECLICKINWEBVIEW, false) };
+    let flags = state._bitfield1;
+    flags & DOUBLE == 0
+}
+
 /// Hidden by Windows although it counts as visible: a store app that is asleep, or a window on
 /// another virtual desktop.
 fn cloaked(hwnd: HWND) -> bool {

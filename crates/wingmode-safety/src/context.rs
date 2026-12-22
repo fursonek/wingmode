@@ -134,7 +134,8 @@ pub struct Context {
     pub shows: Option<String>,
     /// What is selected in this file manager, for the "Open" of its menu, as the gate saw it.
     pub picked: Option<Picked>,
-    /// A click went to the same place a moment ago: with this one it is a double click.
+    /// One more click opens what is there: one went to the same place a moment ago, or this
+    /// file manager opens files at the first.
     pub again: bool,
 }
 
