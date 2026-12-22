@@ -105,6 +105,136 @@ fn typed(s: &str, original: &str) -> Option<Action> {
     })
 }
 
+/// `text` reads like "to Anna in Slack" or "do Feza na Discordzie": where or to whom, not
+/// what to type.
+fn names_a_target(text: &str) -> bool {
+    const WORDS: &[&str] = &[
+        "to", "into", "in", "on", "at", "for", "do", "na", "w", "we", "dla", "przez",
+    ];
+    text.split_whitespace()
+        .any(|w| WORDS.contains(&w.trim_matches(|c: char| !c.is_alphanumeric())))
+}
+
+/// "open Spotify", "otwórz allegro.pl": starting an app or a website by name. If no installed
+/// app has that name, the planner takes over.
+fn open(s: &str, original: &str) -> Option<Action> {
+    let rest = strip_any(
+        s,
+        &[
+            "open up",
+            "open",
+            "launch",
+            "start",
+            "go to",
+            "otwórz",
+            "otworz",
+            "uruchom",
+            "włącz",
+            "wlacz",
+            "odpal",
+            "wejdź na",
+            "wejdz na",
+            "öffne",
+            "starte",
+            "abre",
+            "ouvre",
+        ],
+    )?;
+    let rest = rest.trim_start_matches("the ").trim_end_matches(" app");
+    // In a browser or a document these mean something in it, not an app.
+    const NOT_APPS: &[&str] = &[
+        "tab",
+        "file",
+        "folder",
+        "menu",
+        "link",
+        "page",
+        "settings",
+        "it",
+        "this",
+        "that",
+        "new",
+        "window",
+        "document",
+        "search",
+        "karta",
+        "kartę",
+        "karte",
+        "plik",
+        "folder",
+        "stronę",
+        "strone",
+        "ustawienia",
+        "to",
+        "nowa",
+        "nową",
+        "nowe",
+        "okno",
+        "dokument",
+        "first",
+        "last",
+        "and",
+        "then",
+        "i",
+        "oraz",
+        "potem",
+        "my",
+        "moje",
+        "mój",
+        "email",
+        "mail",
+        "poczta",
+        "pocztę",
+        "muzykę",
+        "music",
+        "timer",
+        "download",
+    ];
+    let words: Vec<&str> = rest.split_whitespace().collect();
+    if words.is_empty()
+        || words.len() > 3
+        || rest.contains([',', '"', ';', '\\', ':'])
+        || names_a_target(rest)
+        || words.iter().any(|w| NOT_APPS.contains(w))
+    {
+        return None;
+    }
+    if let [one] = words.as_slice()
+        && is_site(one)
+    {
+        return Some(Action::Open(format!("https://{one}")));
+    }
+    if rest.contains(['/', '.']) {
+        return None;
+    }
+    // Keep the person's own casing for the name.
+    let o = original.trim();
+    let at = o.len().checked_sub(rest.len())?;
+    let name = o
+        .get(at..)
+        .filter(|n| n.to_lowercase() == rest)
+        .unwrap_or(rest);
+    Some(Action::Open(name.to_string()))
+}
+
+/// `allegro.pl`, `docs.rust-lang.org/book`: a host with a letters-only ending.
+fn is_site(w: &str) -> bool {
+    let host = w.split('/').next().unwrap_or_default();
+    let Some((name, tld)) = host.rsplit_once('.') else {
+        return false;
+    };
+    !name.is_empty()
+        && (2..=12).contains(&tld.len())
+        && tld.bytes().all(|b| b.is_ascii_lowercase())
+        && !matches!(
+            tld,
+            "exe" | "txt" | "pdf" | "doc" | "docx" | "xlsx" | "png" | "jpg" | "zip"
+        )
+        && name
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, '-' | '.'))
+}
+
 /// How well `query` names `name`, from 0 to 1.
 fn score(query: &str, name: &str) -> f32 {
     let name = normalise(name);
@@ -207,6 +337,9 @@ pub fn reflex(request: &str, snap: &UiSnapshot) -> Option<Vec<Action>> {
     if let Some(a) = shortcut(&s).or_else(|| scroll(&s)) {
         return Some(vec![a]);
     }
+    if let Some(a) = open(&s, request.trim().trim_end_matches(['.', '!', '?'])) {
+        return Some(vec![a]);
+    }
     if let Some(a) = typed(&s, request.trim().trim_end_matches(['.', '!', '?'])) {
         return Some(vec![a]);
     }
@@ -266,6 +399,35 @@ mod tests {
         );
         assert_eq!(one("open my email and reply to Anna", &s), None);
         assert_eq!(one("", &s), None);
+    }
+
+    #[test]
+    fn opening_apps_and_sites() {
+        let s = UiSnapshot::default();
+        for (say, want) in [
+            ("open Spotify", "open \"Spotify\""),
+            ("Otwórz Notatnik.", "open \"Notatnik\""),
+            (
+                "launch the Visual Studio Code app",
+                "open \"visual studio code\"",
+            ),
+            ("open allegro.pl", "open \"https://allegro.pl\""),
+            ("go to docs.rs/tokio", "open \"https://docs.rs/tokio\""),
+        ] {
+            assert_eq!(one(say, &s).as_deref(), Some(want), "{say}");
+        }
+        for planner in [
+            "open the settings",
+            "open a new tab in Chrome",
+            "open Spotify and play jazz",
+            "otwórz plik raport.pdf",
+            "open report.pdf",
+            "open my email",
+            "open C:\\x.bat",
+            "start",
+        ] {
+            assert_eq!(one(planner, &s), None, "{planner}");
+        }
     }
 
     #[test]
