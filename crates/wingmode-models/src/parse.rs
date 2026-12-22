@@ -52,10 +52,22 @@ fn tokenize(line: &str) -> Result<Vec<Tok>, String> {
                         Some('"') => s.push('"'),
                         Some('\\') => s.push('\\'),
                         Some('n') => s.push('\n'),
-                        Some(other) => return Err(format!("unknown escape \\{other}")),
+                        Some('t') => s.push('\t'),
+                        // A Windows path written plainly: `C:\Users`.
+                        Some(other) if !is_forbidden(other) => {
+                            s.push('\\');
+                            s.push(other);
+                        }
+                        Some(_) => return Err("control character in a string".into()),
                         None => return Err("unterminated string".into()),
                     },
-                    c if is_forbidden(c) => return Err("control character in a string".into()),
+                    // Inside text, joiners and direction marks are real writing (Persian,
+                    // Hebrew, copied web text). Only controls and bidi overrides are refused.
+                    c if c.is_control()
+                        || matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}') =>
+                    {
+                        return Err("control character in a string".into());
+                    }
                     c => s.push(c),
                 }
             }
@@ -675,6 +687,12 @@ mod tests {
             arb_text().prop_map(Action::Note),
             arb_text().prop_map(|t| Action::Task(TaskOp::Add(t))),
             (1u32..50).prop_map(|n| Action::Task(TaskOp::Done(n))),
+            ("[a-z]{1,8}\\.[a-z_]{1,12}", arb_text(), 0..99u32).prop_map(|(name, text, n)| {
+                Action::Tool {
+                    name,
+                    args: serde_json::json!({"text": text, "n": n}).to_string(),
+                }
+            }),
             Just(Action::Done),
             Just(Action::Look),
         ]
