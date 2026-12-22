@@ -21,6 +21,8 @@ wingmode-config.workspace = true
 wingmode-vision.workspace = true
 wingmode-flightlog.workspace = true
 wingmode-voice.workspace = true
+wingmode-doctor.workspace = true
+wingmode-mcp.workspace = true
 serde_json.workspace = true
 anyhow.workspace = true
 clap.workspace = true
@@ -32,6 +34,16 @@ tracing-subscriber.workspace = true
 wingmode-capture.workspace = true
 wingmode-input.workspace = true
 wingmode-a11y.workspace = true
+wingmode-overlay.workspace = true
+
+[target.'cfg(windows)'.build-dependencies]
+winresource.workspace = true
+
+[features]
+default = ["voice"]
+# `voice test` and `bench voice`. Releases leave it out: the app has the same speech library,
+# and it is two thirds of the command line's size.
+voice = ["wingmode-voice/engine"]
 
 [lints]
 workspace = true

@@ -1,6 +1,8 @@
-//! `wingmode`: the command line. The desktop app arrives in M4.
+//! `wingmode`: the command line.
 
 mod cmd;
+#[cfg(windows)]
+mod deck;
 mod platform;
 mod term;
 
@@ -24,8 +26,15 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
-    /// Check this machine: OS, DPI awareness, monitors, capture, input, model settings.
-    Doctor,
+    /// Check this machine: screen, input, apps, voice, the model, and where data goes.
+    Doctor {
+        /// Only list what leaves this computer and what stays on it.
+        #[arg(long)]
+        privacy: bool,
+        /// Also ask the model service whether the key works (one tiny request).
+        #[arg(long)]
+        online: bool,
+    },
     /// Capture one frame and save it as PNG.
     Shot {
         #[arg(long, default_value = "wingmode-shot.png")]
@@ -78,22 +87,19 @@ enum Cmd {
         what: cmd::voice::VoiceCmd,
     },
     /// Fly a task: look at the screen, ask the model, act. Dry run unless --live.
-    Fly {
-        /// What to do, in plain words, e.g. "Open Notepad and type hello"
-        task: String,
-        /// Actually move the mouse and press keys. Without it, Wingmode only shows the plan.
-        #[arg(long)]
-        live: bool,
-        /// Stop after this many look-plan-act steps
-        #[arg(long, default_value_t = 15)]
-        max_steps: u32,
-        /// Monitor index from `wingmode doctor` (default: the primary monitor)
-        #[arg(long)]
-        monitor: Option<u32>,
-        /// Jump the pointer instead of gliding (benchmarks).
-        #[arg(long)]
-        instant: bool,
+    Fly(cmd::fly::FlyArgs),
+    /// Show or change the settings the app and the command line share.
+    Config {
+        #[command(subcommand)]
+        what: Option<cmd::config::ConfigCmd>,
     },
+    /// Work with other programs over MCP: let an agent use this PC, or use a server's tools.
+    Mcp {
+        #[command(subcommand)]
+        what: cmd::mcp::McpCmd,
+    },
+    /// List the models Wingmode offers, what they cost, and what a local server has installed.
+    Models,
 }
 
 fn main() -> std::process::ExitCode {
@@ -113,7 +119,7 @@ fn main() -> std::process::ExitCode {
     platform::init();
 
     let result = match cli.cmd {
-        Cmd::Doctor => cmd::doctor::run(),
+        Cmd::Doctor { privacy, online } => cmd::doctor::run(privacy, online),
         Cmd::Shot { out, monitor } => cmd::shot::run(&out, monitor),
         Cmd::Bench { what } => cmd::bench::run(what),
         Cmd::Snapshot {
@@ -126,13 +132,10 @@ fn main() -> std::process::ExitCode {
         Cmd::Key { what } => cmd::key::run(what),
         Cmd::Log { what } => cmd::log::run(what),
         Cmd::Voice { what } => cmd::voice::run(what),
-        Cmd::Fly {
-            task,
-            live,
-            max_steps,
-            monitor,
-            instant,
-        } => cmd::fly::run(task, live, max_steps, monitor, instant),
+        Cmd::Fly(args) => cmd::fly::run(args),
+        Cmd::Config { what } => cmd::config::run(what),
+        Cmd::Mcp { what } => cmd::mcp::run(what),
+        Cmd::Models => cmd::models::run(),
     };
     match result {
         Ok(code) => code,

@@ -1,9 +1,12 @@
 pub mod bench;
+pub mod config;
 pub mod doctor;
 pub mod fly;
 pub mod input;
 pub mod key;
 pub mod log;
+pub mod mcp;
+pub mod models;
 pub mod shot;
 pub mod snapshot;
 pub mod voice;
