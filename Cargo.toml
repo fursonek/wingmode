@@ -30,8 +30,10 @@ wingmode-mcp = { path = "crates/wingmode-mcp" }
 anthropic = { version = "0.3.0", default-features = false, features = ["rustls", "http2"] }
 ab_glyph = "0.2.33"
 tiny-skia = { version = "0.12.0", default-features = false, features = ["std", "simd"] }
-eframe = { version = "0.38.1", default-features = false, features = ["glow", "accesskit", "clipboard", "default_fonts"] }
+egui = { version = "0.38.1", default-features = false }
+egui-winit = { version = "0.38.1", default-features = false, features = ["accesskit", "clipboard"] }
 raw-window-handle = "0.6.2"
+winit = { version = "0.30.13", default-features = false, features = ["rwh_06"] }
 anyhow = "1.0.105"
 base64 = "0.23.1"
 clap = { version = "4.6.10", features = ["derive"] }
