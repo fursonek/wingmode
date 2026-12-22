@@ -58,7 +58,7 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
-    /// Measure capture and encode latency.
+    /// Measure how fast Wingmode is on this computer.
     Bench {
         #[command(subcommand)]
         what: cmd::bench::BenchCmd,
