@@ -1,0 +1,175 @@
+//! What the rules can see around an action.
+
+use crate::lists::*;
+use crate::words::{mentions, norm};
+
+/// An accessibility element, as far as the rules care.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Element {
+    pub role: String,
+    pub name: String,
+    /// What a field shows. A cell of a file list shows the file's name.
+    pub value: Option<String>,
+    pub is_password: bool,
+    /// Part of the web page rather than of the browser around it. `true` outside browsers.
+    pub in_page: bool,
+}
+
+impl Default for Element {
+    fn default() -> Self {
+        Self {
+            role: String::new(),
+            name: String::new(),
+            value: None,
+            is_password: false,
+            in_page: true,
+        }
+    }
+}
+
+/// What activating an element amounts to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Kind {
+    /// A button, link or menu item: pressing it does what it says.
+    Acts,
+    /// A tick box: only accepting terms matters.
+    Ticks,
+    /// A row, tab or tree item: pressing it selects it.
+    Picks,
+    /// Text goes here.
+    Field,
+    /// A label, picture or container. Web pages often draw buttons this way.
+    Label,
+}
+
+impl Element {
+    pub(crate) fn kind(&self) -> Kind {
+        match self.role.as_str() {
+            "button" | "splitbutton" | "menuitem" | "link" => Kind::Acts,
+            "checkbox" | "radiobutton" => Kind::Ticks,
+            "listitem" | "treeitem" | "tabitem" | "dataitem" => Kind::Picks,
+            "edit" | "combobox" | "document" | "spinner" | "slider" => Kind::Field,
+            _ => Kind::Label,
+        }
+    }
+
+    pub(crate) fn is_field(&self) -> bool {
+        self.kind() == Kind::Field
+    }
+
+    pub(crate) fn name_has(&self, stems: &[&str]) -> bool {
+        let n = norm(&self.name);
+        stems.iter().any(|s| n.contains(s))
+    }
+
+    /// Enter here only searches or goes to an address.
+    pub(crate) fn searches(&self) -> bool {
+        self.is_field() && self.name_has(SEARCH_STEMS)
+    }
+
+    /// A password or a code goes in here: what is typed is neither shown nor written down.
+    pub fn is_secret(&self) -> bool {
+        self.is_password
+            || (self.is_field() && !self.searches() && mentions(&self.name, SECRET_WORDS).is_some())
+    }
+}
+
+/// What the rules can see around an action.
+#[derive(Debug, Clone, Default)]
+pub struct Context {
+    /// Foreground executable, lowercase (`outlook.exe`). Empty when unknown.
+    pub app: String,
+    pub title: String,
+    /// What the action lands on: the element it names, or what is under its point.
+    pub element: Option<Element>,
+    /// What has the keyboard, for keys and for typing without a target.
+    pub focused: Option<Element>,
+    /// The address of the web page in front, when there is one.
+    pub page: Option<String>,
+    /// There is a web page in front, and its address could not be read.
+    pub page_unknown: bool,
+    /// The words around the element: the dialog's text, for a plain "OK" or "Yes"; the rest
+    /// of the row, for a file in a list.
+    pub around: String,
+    /// The current waypoint, for clicks on things the tree says nothing about.
+    pub intent: String,
+    /// A password field is on screen, so a Tab inside typed text may land in it.
+    pub password_near: bool,
+    /// What was typed into this window so far, as the gate saw it. `None`: nothing it saw.
+    pub typed_here: Option<String>,
+    /// What the box of a window that [takes commands](Self::takes_commands) shows now.
+    pub shows: Option<String>,
+    /// The program that was picked last in this file manager, for the "Open" of its menu.
+    pub picked: Option<String>,
+}
+
+impl Context {
+    pub fn new(app: impl Into<String>, title: impl Into<String>) -> Self {
+        Self {
+            app: app.into().to_lowercase(),
+            title: title.into(),
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn known(&self) -> bool {
+        !self.app.is_empty()
+    }
+
+    pub(crate) fn app_in(&self, list: &[&str]) -> bool {
+        list.contains(&self.app.as_str())
+    }
+
+    /// The page's host, without `www.`.
+    fn host(&self) -> Option<&str> {
+        let url = self.page.as_deref()?;
+        let rest = url.split_once("://").map_or(url, |(_, r)| r);
+        let host = rest.split(['/', '?', '#']).next()?;
+        let host = host.rsplit('@').next()?;
+        let host = host.split(':').next()?;
+        let host = host.strip_prefix("www.").unwrap_or(host);
+        (!host.is_empty()).then_some(host)
+    }
+
+    pub(crate) fn host_in(&self, list: &[&str]) -> bool {
+        self.host().is_some_and(|h| {
+            let h = h.to_ascii_lowercase();
+            list.iter()
+                .any(|l| h == *l || h.strip_suffix(l).is_some_and(|sub| sub.ends_with('.')))
+        })
+    }
+
+    /// The deny-list entry the page in front matches.
+    pub(crate) fn denied_page(&self) -> Option<&'static str> {
+        let url = self.page.as_deref()?.to_ascii_lowercase();
+        DENY_PAGES.iter().copied().find(|p| {
+            if p.contains(['/', ':']) {
+                url.starts_with(p)
+            } else {
+                self.host_in(&[p])
+            }
+        })
+    }
+
+    /// A short name for the app, for questions: the web page's host, else the last part of the
+    /// title, else the executable without `.exe`.
+    pub fn app_name(&self) -> String {
+        if self.app_in(BROWSERS)
+            && let Some(h) = self.host().filter(|h| h.contains('.') && h.len() <= 40)
+        {
+            return h.to_string();
+        }
+        if let Some(last) = self.title.rsplit(" - ").next()
+            && !last.trim().is_empty()
+            && last.len() <= 40
+        {
+            return last.trim().to_string();
+        }
+        let stem = self.app.trim_end_matches(".exe");
+        if stem.is_empty() {
+            "this window".into()
+        } else {
+            stem.to_string()
+        }
+    }
+}

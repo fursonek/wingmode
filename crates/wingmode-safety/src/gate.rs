@@ -7,9 +7,10 @@ use wingmode_core::{Action, Key, Modifier, MouseButton, RiskClass, Target};
 use wingmode_input::PhysicalPress;
 
 use crate::commands::{UNSEEN, is_program};
+use crate::context::{Context, Element, Kind};
 use crate::lists::FILE_MANAGERS;
 use crate::policy::Policy;
-use crate::risk::{Assessment, Context, Element, Kind, classify};
+use crate::risk::{Assessment, classify};
 
 fn key_of(a: &Action) -> u64 {
     let mut h = DefaultHasher::new();

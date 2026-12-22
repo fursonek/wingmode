@@ -3,7 +3,8 @@
 
 use wingmode_core::app_name;
 
-use crate::risk::{Context, is_denied};
+use crate::context::Context;
+use crate::risk::is_denied;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Policy {

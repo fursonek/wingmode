@@ -1,5 +1,5 @@
 use super::*;
-use wingmode_core::Point;
+use wingmode_core::{Chord, Point};
 
 fn key(s: &str) -> Action {
     let mut mods = Vec::new();

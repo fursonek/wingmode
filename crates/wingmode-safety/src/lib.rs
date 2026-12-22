@@ -9,13 +9,17 @@
 #![forbid(unsafe_code)]
 
 mod commands;
+mod context;
 mod gate;
+mod keys;
 pub mod lists;
 mod policy;
+mod press;
 mod risk;
+mod words;
 
+pub use context::{Context, Element};
 pub use gate::{Decision, Gate, Permit, PhysicalApproval, ReviewRequest};
 pub use policy::Policy;
-pub use risk::{
-    Assessment, Context, Element, classify, is_denied, is_plain_answer, page_is_denied,
-};
+pub use risk::{Assessment, classify, is_denied, page_is_denied};
+pub use words::is_plain_answer;

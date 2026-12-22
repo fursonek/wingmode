@@ -6,8 +6,10 @@
 
 use wingmode_core::RiskClass;
 
+use crate::context::{Context, Element, Kind};
 use crate::lists::*;
-use crate::risk::{Assessment, Context, Element, Kind, mentions, names, norm};
+use crate::risk::Assessment;
+use crate::words::{mentions, names, norm};
 
 /// Stands for text the gate did not see typed: the caret moved, or the box already held
 /// something.
