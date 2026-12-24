@@ -1,0 +1,286 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Wingmode: let it fly</title>
+<meta name="description" content="Say what to do, and Wingmode does it on your PC. A free, open-source agent for the Windows desktop, and an open alternative to OpenAI Skydive.">
+<link rel="canonical" href="https://fursonek.github.io/wingmode/">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Wingmode: let it fly">
+<meta property="og:description" content="Say what to do, and Wingmode does it on your PC. It asks you before anything permanent.">
+<meta property="og:url" content="https://fursonek.github.io/wingmode/">
+<meta property="og:image" content="https://fursonek.github.io/wingmode/img/social.jpg">
+<meta property="og:image:width" content="1280">
+<meta property="og:image:height" content="640">
+<meta property="og:image:alt" content="Let it fly. Two cursors in formation over the clouds, a desktop far below.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#a8d8ff">
+<link rel="icon" href="img/icon.svg" type="image/svg+xml">
+<link rel="preload" href="fonts/ArchivoExpanded-ExtraBold.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/Archivo-Variable.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="site.css">
+<script>
+  // The flight needs scripts and motion. Without either, the page is the same story standing still.
+  if (!matchMedia("(prefers-reduced-motion: reduce)").matches) document.documentElement.classList.add("fly");
+</script>
+<script src="site.js" type="module"></script>
+</head>
+<body>
+<a class="skip" href="#hands">Skip the flight</a>
+
+<!-- The Island: the product's own, and the only thing that stays with you on this page. -->
+<div class="island" id="island" data-state="idle">
+  <div class="isl isl-idle"><span class="glyph"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#pointer"/></svg></span></div>
+
+  <div class="isl isl-listen" aria-hidden="true">
+    <span class="glyph glyph-wave"><i></i><i></i><i></i><i></i><i></i></span>
+    <p class="said"><span>Send</span> <span>Ana</span> <span>the</span> <span>March</span> <span>report</span></p>
+    <p class="isl-small"><span id="ear">Listening until you stop talking</span><span>Esc cancels</span></p>
+  </div>
+
+  <div class="isl isl-fly" aria-hidden="true">
+    <span class="glyph glyph-ring"><svg viewBox="0 0 24 24"><use href="#pointer"/></svg></span>
+    <p id="step">Finding the report</p>
+    <span class="count" id="count">1</span><span class="cap">Esc ×2</span>
+  </div>
+
+  <div class="isl isl-hold" role="group" aria-labelledby="ask">
+    <span class="glyph glyph-ring"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#pointer"/></svg></span>
+    <p class="isl-head"><b>Needs your OK</b> <span>Clicks “Send” in Mail</span></p>
+    <p class="isl-ask" id="ask">Send this email to Ana?</p>
+    <p class="isl-hint">Enter to approve, Esc to skip</p>
+    <button type="button" class="pill" id="yes">Send</button>
+    <button type="button" class="pill pill-ghost" id="no">Not now</button>
+  </div>
+
+  <div class="isl isl-done" role="status">
+    <span class="glyph"><svg viewBox="0 0 24 24" aria-hidden="true"><path id="tick" d="m7 12.5 3.4 3.5L17.5 9"/></svg></span>
+    <p class="isl-head"><b id="done-lead">Done</b> <span id="done-meta">4 steps</span></p>
+    <p class="isl-ask" id="done-text">Ana has the March report.</p>
+  </div>
+
+  <div class="isl isl-you" role="status"><span class="dot"></span><p>You have control</p></div>
+
+  <div class="isl isl-nav">
+    <a class="isl-home" href="#top"><span class="glyph"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#pointer"/></svg></span>Wingmode</a>
+    <a class="pill" data-download href="https://github.com/fursonek/wingmode/releases/latest">Download</a>
+  </div>
+</div>
+
+<!-- The wingman. It works in the flight, then keeps to your pointer. -->
+<svg class="dart" id="lead" viewBox="-6 -6 70 70" aria-hidden="true"><path d="M0 0 58 23.2 35.96 35.96 23.2 58Z"/></svg>
+<svg class="dart" id="wing" viewBox="-6 -6 70 70" aria-hidden="true"><path d="M0 0 58 23.2 35.96 35.96 23.2 58Z"/></svg>
+
+<header id="top">
+  <a class="brand" href="#top" aria-label="Wingmode"><img src="img/lockup.svg" width="185" height="32" alt=""></a>
+  <a class="plain" href="https://github.com/fursonek/wingmode">GitHub</a>
+</header>
+
+<main>
+<section class="flight" id="flight">
+  <div class="view" id="view">
+
+    <div class="far" id="far" aria-hidden="true">
+      <img class="land" src="img/desktop.svg" alt="">
+      <img class="shade shade-1" src="img/shade-a.webp" alt="">
+      <img class="shade shade-2" src="img/shade-c.webp" alt="">
+    </div>
+
+    <div class="hero">
+      <div class="clouds low" id="low" aria-hidden="true">
+        <img class="c1" src="img/cloud-c-day.webp" alt="">
+        <img class="c2" src="img/cloud-b-day.webp" alt="">
+      </div>
+      <h1 id="title">Let it<br>fly<span id="period">.</span></h1>
+      <div class="clouds high" id="high" aria-hidden="true">
+        <img class="c3" src="img/cloud-a-day.webp" alt="" fetchpriority="high">
+        <img class="c4" src="img/cloud-d-day.webp" alt="">
+      </div>
+      <div class="intro" id="intro">
+        <p>Say what to do, and Wingmode does it on your PC. It asks you before anything permanent. Free and open source.</p>
+        <p class="buttons">
+          <a class="btn btn-signal" data-download href="https://github.com/fursonek/wingmode/releases/latest">Download for Windows</a>
+          <a class="btn btn-line" id="watch" href="#stage">Watch it fly</a>
+        </p>
+      </div>
+    </div>
+
+    <div class="stage" id="stage">
+      <div class="win files">
+        <h3>Downloads</h3>
+        <ul>
+          <li><svg class="doc" viewBox="0 0 22 28"><use href="#doc"/></svg>Budget.xlsx</li>
+          <li><svg class="doc" viewBox="0 0 22 28"><use href="#doc"/></svg>Invoice 0231.pdf</li>
+          <li id="report"><svg class="doc" viewBox="0 0 22 28"><use href="#doc"/></svg>March report.pdf</li>
+          <li><svg class="doc" viewBox="0 0 22 28"><use href="#doc"/></svg>Team photo.jpg</li>
+        </ul>
+      </div>
+
+      <div class="win mail" id="mail">
+        <h3>New message</h3>
+        <p class="field" id="to"><span>To</span><b id="to-text">Ana</b><i class="caret"></i></p>
+        <p class="field" id="subject"><span>Subject</span><em id="subject-text">March report</em><i class="caret"></i></p>
+        <div class="lines" id="lines"><i></i><i></i></div>
+        <div class="slot" id="slot"></div>
+        <span class="send" id="send">Send</span>
+      </div>
+
+      <div class="chip" id="chip"><svg class="doc" viewBox="0 0 22 28"><use href="#doc"/></svg>March report.pdf</div>
+
+      <div class="caption">
+        <div class="cap-flies" id="cap-flies"><h2>It flies.</h2><p>Wingmode moves the mouse and types, in the apps you already have.</p></div>
+        <div class="cap-you" id="cap-you"><h2>You decide.</h2><p>Sending waits for your own click. The question is at the top of this page.</p></div>
+      </div>
+    </div>
+
+    <canvas id="air" aria-hidden="true"></canvas>
+    <div class="veil" id="veil" aria-hidden="true"></div>
+    <div class="brackets" id="brackets" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+  </div>
+</section>
+
+<div class="dusk" aria-hidden="true">
+  <img class="bank-day" src="img/cloud-bank-day.webp" alt="" loading="lazy">
+  <img class="bank-night" src="img/cloud-bank-night.webp" alt="" loading="lazy">
+</div>
+
+<div class="night">
+  <section class="hands" id="hands">
+    <h2>Only your<br>hands can<br>say yes.</h2>
+    <p>Sending, paying, deleting and running commands wait for your own click or key. A model, a web page or a voice in a video cannot give the OK.</p>
+    <div>
+      <div class="keys" id="keys">
+        <button type="button" class="key" aria-label="Esc, first press"><span>esc</span></button>
+        <button type="button" class="key" aria-label="Esc, second press"><span>esc</span></button>
+      </div>
+      <p><strong>Esc twice takes the controls back,</strong> anywhere, at any moment. Try it now.</p>
+    </div>
+  </section>
+
+  <section class="closed" id="closed">
+    <h2>Some things<br>stay closed.</h2>
+    <p>Password managers, and every app on your own list, are never read or touched. They are blacked out before a screenshot leaves the PC.</p>
+    <figure id="wipe">
+      <svg viewBox="0 0 1200 720" preserveAspectRatio="xMidYMid slice" role="img" aria-label="The same desktop twice. On the left a password manager shows its entries. On the right, in what the model gets, that window is solid black and the buttons of the other windows are listed by name.">
+        <defs><clipPath id="right"><rect id="cut" x="600" y="0" width="1200" height="720"/></clipPath></defs>
+        <rect width="1200" height="720" fill="#a8d8ff"/>
+        <image href="img/cloud-a-day.webp" x="560" y="-90" width="760" height="461"/>
+        <image href="img/cloud-b-day.webp" x="-120" y="400" width="620" height="417"/>
+        <g class="w">
+          <rect class="p" x="70" y="96" width="400" height="430" rx="20"/>
+          <text class="h" x="100" y="146">Train tickets</text>
+          <text class="m" x="100" y="196">From</text><text x="180" y="196">Wrocław</text><path d="M100 216H440"/>
+          <text class="m" x="100" y="252">To</text><text x="180" y="252">Berlin</text><path d="M100 272H440"/>
+          <text class="m" x="100" y="308">Date</text><text x="180" y="308">Friday, 9 January</text><path d="M100 328H440"/>
+          <rect class="b" x="100" y="360" width="122" height="48" rx="24"/><text class="bt" x="161" y="391">Search</text>
+        </g>
+        <g class="w">
+          <rect class="p" x="800" y="250" width="366" height="360" rx="20"/>
+          <text class="h" x="862" y="300">Notes</text>
+          <rect class="l" x="862" y="332" width="244" height="11" rx="5.5"/><rect class="l" x="862" y="358" width="268" height="11" rx="5.5"/><rect class="l" x="862" y="384" width="170" height="11" rx="5.5"/>
+          <rect class="b" x="862" y="528" width="112" height="48" rx="24"/><text class="bt" x="918" y="559">Share</text>
+        </g>
+        <g class="w">
+          <rect class="p" x="390" y="180" width="440" height="430" rx="20"/>
+          <text class="h" x="422" y="232">Password manager</text>
+          <g>
+            <rect class="f" x="410" y="258" width="400" height="66" rx="14"/><circle class="k" cx="446" cy="291" r="16"/><text x="478" y="298">Bank</text><text class="m" x="652" y="300">••••••••••</text>
+            <circle class="k" cx="446" cy="367" r="16"/><text x="478" y="374">Email</text><text class="m" x="652" y="376">••••••••••</text>
+            <circle class="k" cx="446" cy="443" r="16"/><text x="478" y="450">Home Wi-Fi</text><text class="m" x="652" y="452">••••••••••</text>
+            <circle class="k" cx="446" cy="519" r="16"/><text x="478" y="526">Tax office</text><text class="m" x="652" y="528">••••••••••</text>
+          </g>
+        </g>
+        <g clip-path="url(#right)">
+          <rect x="390" y="180" width="440" height="430" rx="20" fill="#000"/>
+          <g class="o">
+            <rect x="172" y="168" width="208" height="40" rx="8"/><rect x="172" y="224" width="208" height="40" rx="8"/><rect x="172" y="280" width="208" height="40" rx="8"/><rect x="94" y="354" width="134" height="60" rx="14"/>
+            <rect x="850" y="320" width="292" height="88" rx="10"/><rect x="856" y="522" width="124" height="60" rx="14"/>
+            <g><rect x="850" y="416" width="112" height="30" rx="8"/><text x="862" y="437">text “Notes”</text><rect x="990" y="537" width="124" height="30" rx="8"/><text x="1002" y="558">button “Share”</text></g>
+          </g>
+        </g>
+        <path id="edge" class="edge" d="M600 0V720"/>
+      </svg>
+      <span class="tag tag-you">What you see</span>
+      <span class="tag tag-model">What the model gets</span>
+      <input type="range" id="wipe-range" min="0" max="100" value="50" aria-label="Move the line between what you see and what the model gets">
+    </figure>
+  </section>
+
+  <section class="models" id="models">
+    <h2>Your model,<br>your key.</h2>
+    <div class="picker" role="radiogroup" aria-label="Model service">
+      <label><input type="radio" name="model" value="claude" checked><span>Claude</span></label>
+      <label><input type="radio" name="model" value="openai"><span>OpenAI</span></label>
+      <label><input type="radio" name="model" value="gemini"><span>Gemini</span></label>
+      <label><input type="radio" name="model" value="openrouter"><span>OpenRouter</span></label>
+      <label><input type="radio" name="model" value="local"><span>Local</span></label>
+    </div>
+    <div class="route" id="route">
+      <svg class="line" id="line" aria-hidden="true"><mask id="drawn" maskUnits="userSpaceOnUse" x="-3000" y="-3000" width="9000" height="9000"><path pathLength="1"/></mask><path class="dots" mask="url(#drawn)"/></svg>
+      <div class="pc" id="pc" aria-hidden="true"><i class="pc-island"></i><i class="pc-a"></i><i class="pc-b"></i></div>
+      <p class="service" id="service">Claude</p>
+      <p class="stays"><strong>Stays on your PC</strong><span id="stays">Your voice, history, settings and keys.</span></p>
+      <p class="goes"><strong id="goes-lead">Goes to Claude, while a task runs</strong><span id="goes">Your request, the controls of the window in front, and screenshots.</span><span class="price" id="price">Haiku 5.5, Sonnet 5.6 or Opus 5.6, from $0.10 per million tokens in and $0.50 out.</span></p>
+    </div>
+  </section>
+
+  <section class="log" id="log">
+    <div>
+      <h2>It is all<br>written<br>down.</h2>
+      <p>Every action, and who approved it, in a history on your own computer. There is no telemetry.</p>
+      <p class="quiet">This one is your visit. It was made in this tab and goes nowhere.</p>
+    </div>
+    <ol id="entries"><li><time></time><span>You opened this page</span><b>You</b></li></ol>
+  </section>
+</div>
+
+<div class="dawn" aria-hidden="true">
+  <img class="bank-night" src="img/cloud-bank-night.webp" alt="" loading="lazy">
+  <img class="bank-day" src="img/cloud-bank-day.webp" alt="" loading="lazy">
+</div>
+
+<section class="landing" id="landing">
+  <img class="l1" src="img/cloud-a-day.webp" alt="" loading="lazy" aria-hidden="true">
+  <img class="l2" src="img/cloud-c-day.webp" alt="" loading="lazy" aria-hidden="true">
+  <h2>Ready when<br>you are.</h2>
+  <a class="tile" id="tile" data-download href="https://github.com/fursonek/wingmode/releases/latest" aria-label="Download Wingmode for Windows">
+    <svg viewBox="0 0 256 256" aria-hidden="true">
+      <rect width="256" height="256" rx="58"/>
+      <g transform="translate(48 48) scale(1.6)"><use href="#mark-lead"/><use href="#mark-wing" id="docked"/></g>
+    </svg>
+  </a>
+  <p class="buttons"><a class="btn btn-signal" data-download href="https://github.com/fursonek/wingmode/releases/latest">Download for Windows</a><a class="btn btn-line" href="https://github.com/fursonek/wingmode">Read the code</a></p>
+
+  <ol class="steps">
+    <li><strong>Install it.</strong> For you alone, without administrator rights, on 64-bit Windows 10 or 11. It is not signed yet, so on the blue warning pick <em>More info</em>, then <em>Run anyway</em>.</li>
+    <li><strong>Pick a model.</strong> Paste a key, or choose Local and use Ollama or LM Studio.</li>
+    <li><strong>Press <kbd>Ctrl</kbd> <kbd>Space</kbd></strong> in any app and say what to do. Until you switch to Live it only shows its plan and touches nothing.</li>
+  </ol>
+
+  <div class="lend">
+    <p><strong>Already have an agent?</strong> Lend it Wingmode’s eyes and hands over MCP, behind the same rules.</p>
+    <code>wingmode mcp setup claude-code</code>
+  </div>
+
+  <footer>
+    <nav aria-label="More">
+      <a href="https://github.com/fursonek/wingmode#how-it-compares">Compared with others</a>
+      <a href="https://github.com/fursonek/wingmode/blob/main/SECURITY.md">What it does not protect you from</a>
+      <a href="https://github.com/fursonek/wingmode/blob/main/benchmarks/2026-12-22.md">Speed, measured</a>
+      <a href="https://github.com/fursonek/wingmode/blob/main/ARCHITECTURE.md">How it works</a>
+    </nav>
+    <p>Wingmode is free software under MIT or Apache-2.0, written in Rust.</p>
+  </footer>
+</section>
+</main>
+
+<svg class="defs" aria-hidden="true">
+  <symbol id="pointer" viewBox="0 0 24 24"><path d="M8.2 6.2 17.6 13.4l-4.6.7-2.7 3.9Z"/></symbol>
+  <symbol id="doc" viewBox="0 0 22 28"><path d="M1.5 3.5a2 2 0 0 1 2-2H14L20.5 8v16.5a2 2 0 0 1-2 2h-15a2 2 0 0 1-2-2Z"/></symbol>
+  <mask id="gap" maskUnits="userSpaceOnUse" x="0" y="0" width="100" height="100"><rect width="100" height="100" fill="#fff"/><path d="M35 35 93 58.2 70.96 70.96 58.2 93Z" stroke="#000" stroke-width="10" stroke-linejoin="round"/></mask>
+  <symbol id="mark-lead" viewBox="0 0 100 100" width="100" height="100"><path d="M7 7 65 30.2 42.96 42.96 30.2 65Z" fill="#f2f5f9" stroke="#f2f5f9" stroke-width="2" stroke-linejoin="round" mask="url(#gap)"/></symbol>
+  <symbol id="mark-wing" viewBox="0 0 100 100" width="100" height="100"><path d="M35 35 93 58.2 70.96 70.96 58.2 93Z" fill="#c8ff3d" stroke="#c8ff3d" stroke-width="2" stroke-linejoin="round"/></symbol>
+</svg>
+</body>
+</html>
