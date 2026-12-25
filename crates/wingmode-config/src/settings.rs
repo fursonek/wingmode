@@ -48,6 +48,8 @@ pub struct Settings {
 
     /// Shows the bar and talks, such as `ctrl+space`.
     pub shortcut: String,
+    /// Whether things slide, fade and breathe: `system` (as Windows says), `on` or `off`.
+    pub animations: String,
     /// The three-step welcome has been seen.
     pub onboarded: bool,
 
@@ -83,6 +85,7 @@ impl Default for Settings {
             mcp_servers: McpServers::new(),
             traces: true,
             shortcut: DEFAULT_SHORTCUT.into(),
+            animations: "system".into(),
             onboarded: false,
             voice_send: true,
             speak: true,

@@ -17,7 +17,7 @@ pub enum ConfigCmd {
     /// Change one setting, e.g. `wingmode config set provider gemini`.
     Set {
         /// provider, model, local-url, effort, local-only, max-steps, sees, reflex, ask-always,
-        /// budget or traces
+        /// budget, traces or animations
         name: String,
         value: String,
     },
@@ -97,8 +97,9 @@ fn set(s: &mut Settings, name: &str, value: &str) -> anyhow::Result<()> {
             s.budget_usd = usd;
         }
         "traces" => s.traces = on_off(value)?,
+        "animations" => s.animations = one_of(value, &["system", "on", "off"])?,
         _ => bail!(
-            "no setting called `{name}`; there are provider, model, local-url, effort, local-only, max-steps, sees, reflex, ask-always, budget and traces"
+            "no setting called `{name}`; there are provider, model, local-url, effort, local-only, max-steps, sees, reflex, ask-always, budget, traces and animations"
         ),
     }
     Ok(())
@@ -160,6 +161,8 @@ fn show(s: &Settings) {
         yes_no(s.traces),
         "keep the last flights' screenshots here",
     );
+    println!("{}", ice("APP"));
+    row("animations", &s.animations, "system, on or off");
 }
 
 pub fn run(what: Option<ConfigCmd>) -> anyhow::Result<ExitCode> {
@@ -210,6 +213,8 @@ mod tests {
         set(&mut s, "max_steps", "12").unwrap();
         set(&mut s, "budget", "$0.25").unwrap();
         set(&mut s, "ask-always", "on").unwrap();
+        set(&mut s, "animations", "Off").unwrap();
+        assert_eq!(s.animations, "off");
         assert_eq!(
             (s.provider.as_str(), s.model()),
             ("gemini", Some("gemini-4-carbon"))
@@ -229,6 +234,7 @@ mod tests {
             ("budget", "nan"),
             ("sees", "everything"),
             ("reflex", "maybe"),
+            ("animations", "sometimes"),
             ("local-url", "localhost:1234"),
             ("nope", "1"),
         ] {

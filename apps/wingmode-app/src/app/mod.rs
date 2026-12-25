@@ -150,7 +150,6 @@ impl WingmodeApp {
         if let Some(z) = launch.zoom {
             ctx.set_zoom_factor(z.clamp(0.5, 4.0));
         }
-        set_reduced(!wingmode_overlay::animations_enabled());
         win::exclude_from_capture(hwnd);
         win::style_window(hwnd, rgb(LINE_STRONG));
         let monitors = wingmode_capture::monitors().unwrap_or_else(|e| {
@@ -306,6 +305,15 @@ impl WingmodeApp {
         }
     }
 
+    /// Moves as much as the person wants: as Windows says, unless the settings say otherwise.
+    fn follow_motion(&self) {
+        set_reduced(match self.settings.animations.as_str() {
+            "on" => false,
+            "off" => true,
+            _ => !wingmode_overlay::animations_enabled(),
+        });
+    }
+
     /// Nobody answered the hold: that is a no.
     fn time_out_hold(&mut self, ctx: &egui::Context) {
         let Some(h) = &self.hold else { return };
@@ -341,6 +349,7 @@ impl App for WingmodeApp {
             self.present_window();
         }
         self.follow_screen();
+        self.follow_motion();
         self.drain(ctx);
         self.island_events(ctx);
         self.tray_commands(ctx);

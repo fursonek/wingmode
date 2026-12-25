@@ -6,8 +6,8 @@ use egui::{Color32, Ui};
 
 static REDUCED: AtomicBool = AtomicBool::new(false);
 
-/// Reduced motion: no easing, no breathing badge, no pings. Follows Windows' "Animation
-/// effects" switch, or the app's own setting.
+/// Reduced motion: no easing, no breathing badge, no pings. Follows the app's own setting, or
+/// Windows' "Animation effects" switch when that says so.
 pub fn set_reduced(on: bool) {
     REDUCED.store(on, Ordering::Relaxed);
 }

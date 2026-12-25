@@ -30,6 +30,21 @@ const SEES: [(&str, &str, &str); 3] = [
     ),
 ];
 
+/// The choices for `Settings::animations`: value, label, hint.
+const ANIMATIONS: [(&str, &str, &str); 3] = [
+    (
+        "system",
+        "As in Windows",
+        "Moves, unless animation effects are off in Windows",
+    ),
+    ("on", "On", "Moves, whatever Windows says"),
+    (
+        "off",
+        "Off",
+        "Nothing slides, fades or breathes: every change is there at once",
+    ),
+];
+
 #[derive(Default)]
 pub struct GeneralPage {
     /// Waiting for the person to press a new shortcut.
@@ -200,6 +215,21 @@ impl WingmodeApp {
             if let Some(e) = &self.page.general.autostart_error {
                 note(ui, e, true);
             }
+        });
+        section_card(ui, |ui| {
+            caption(ui, "Animations");
+            ui.add_space(6.0);
+            let mut a = ANIMATIONS
+                .iter()
+                .position(|(v, ..)| *v == self.settings.animations)
+                .unwrap_or(0);
+            let labels = ANIMATIONS.map(|(_, l, _)| l);
+            if segmented(ui, Id::unique("animations"), &labels, &mut a) {
+                self.settings.animations = ANIMATIONS[a].0.into();
+                self.save_settings();
+            }
+            ui.add_space(6.0);
+            note(ui, ANIMATIONS[a].2, false);
         });
         section_card(ui, |ui| {
             caption(ui, "Keys");
