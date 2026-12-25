@@ -362,6 +362,37 @@ pub fn rule(ui: &mut Ui) {
         .hline(rect.x_range(), rect.center().y, Stroke::new(1.0, LINE));
 }
 
+/// A line of text with an arrow that turns down when what it hides is `open`. A click opens and
+/// closes it. True when it does.
+pub fn disclosure(ui: &mut Ui, id: Id, text: &str, open: &mut bool) -> bool {
+    let galley = ui.fonts_mut(|f| f.layout_no_wrap(text.into(), sans_bold(13.5), INK));
+    let size = vec2(ui.available_width(), 24.0);
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    let resp = ui
+        .interact(rect, id, Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    if resp.clicked() {
+        *open = !*open;
+    }
+    name_choice(&resp, Role::DisclosureTriangle, *open, text);
+    let ink = lerp_color(INK_MUTED, INK, hover_t(ui, &resp));
+    let t = ui
+        .ctx()
+        .animate_bool_with_time(id.with("open"), *open, quick());
+    let turn = egui::emath::Rot2::from_angle(t * TAU / 4.0);
+    let c = Pos2::new(rect.right() - 9.0, rect.center().y);
+    let arrow = [vec2(-2.0, -4.0), vec2(2.0, 0.0), vec2(-2.0, 4.0)];
+    let p = ui.painter();
+    p.add(Shape::line(
+        arrow.map(|d| c + turn * d).to_vec(),
+        Stroke::new(1.6, ink),
+    ));
+    let at = Pos2::new(rect.left(), rect.center().y - galley.size().y / 2.0);
+    p.galley_with_override_text_color(at, galley, INK);
+    focus_ring(ui, &resp, rect, 8);
+    resp.clicked()
+}
+
 /// A row that lights up under the pointer, for lists. Returns the click response.
 pub fn list_row(
     ui: &mut Ui,

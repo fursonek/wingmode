@@ -3,6 +3,8 @@
 use std::sync::atomic::Ordering;
 
 use egui::{Align, Event, Id, Key, Layout, Ui, vec2};
+use wingmode_config::Settings;
+use wingmode_config::settings::{MAX_STEPS, WAIT_SECS};
 
 use super::{presets, section_card, setting_row, switch_row, title};
 use crate::app::WingmodeApp;
@@ -45,8 +47,85 @@ const ANIMATIONS: [(&str, &str, &str); 3] = [
     ),
 ];
 
+/// The settings under Advanced, each a number to type.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Number {
+    Steps,
+    Cost,
+    Wait,
+}
+
+impl Number {
+    fn title(self) -> &'static str {
+        match self {
+            Self::Steps => "Steps",
+            Self::Cost => "Cost, in dollars",
+            Self::Wait => "Wait for an answer, in seconds",
+        }
+    }
+
+    /// What stands in the field; empty where nothing is set.
+    fn shown(self, s: &Settings) -> String {
+        match self {
+            Self::Steps => s.max_steps.to_string(),
+            Self::Cost if s.budget_usd == 0.0 => String::new(),
+            Self::Cost => dollars(s.budget_usd),
+            Self::Wait if s.model_wait_secs == 0 => String::new(),
+            Self::Wait => s.model_wait_secs.to_string(),
+        }
+    }
+
+    /// Takes over what the person typed, or says what to type instead.
+    fn set(self, s: &mut Settings, text: &str) -> Result<(), String> {
+        let text = text.trim();
+        match self {
+            Self::Steps => match text.parse() {
+                Ok(n) if (1..=MAX_STEPS).contains(&n) => s.max_steps = n,
+                _ => return Err(format!("Steps go from 1 to {MAX_STEPS}.")),
+            },
+            Self::Cost if text.is_empty() => s.budget_usd = 0.0,
+            Self::Cost => match text
+                .trim_start_matches('$')
+                .replace(',', ".")
+                .parse::<f64>()
+            {
+                Ok(usd) if (0.0..=1000.0).contains(&usd) => s.budget_usd = usd,
+                _ => return Err("The cost is an amount up to 1000, such as 0.50.".into()),
+            },
+            Self::Wait if matches!(text, "" | "0") => s.model_wait_secs = 0,
+            Self::Wait => match text.parse() {
+                Ok(n) if WAIT_SECS.contains(&n) => s.model_wait_secs = n,
+                _ => {
+                    return Err(format!(
+                        "The wait goes from {} to {} seconds.",
+                        WAIT_SECS.start(),
+                        WAIT_SECS.end()
+                    ));
+                }
+            },
+        }
+        Ok(())
+    }
+}
+
+/// An amount with two places, or with as many as it has: a step can cost less than a cent.
+fn dollars(usd: f64) -> String {
+    let short = format!("{usd:.2}");
+    if short.parse() == Ok(usd) {
+        short
+    } else {
+        usd.to_string()
+    }
+}
+
 #[derive(Default)]
 pub struct GeneralPage {
+    /// Advanced is open.
+    pub advanced: bool,
+    /// Advanced was opened just now and has to be scrolled to.
+    pub show_advanced: bool,
+    /// A number being typed.
+    typed: Option<(Number, String)>,
     /// Waiting for the person to press a new shortcut.
     recording: bool,
     /// Keys the shortcut thread is trying.
@@ -104,7 +183,7 @@ impl WingmodeApp {
                     if usd == 0.0 {
                         "Any cost".into()
                     } else {
-                        format!("${usd:.2}")
+                        format!("${}", dollars(usd))
                     }
                 },
             );
@@ -131,6 +210,69 @@ impl WingmodeApp {
                 self.save_settings();
             }
         });
+        section_card(ui, |ui| self.advanced(ui));
+        if std::mem::take(&mut self.page.general.show_advanced) {
+            ui.scroll_to_cursor(Some(Align::BOTTOM));
+        }
+    }
+
+    /// Exact numbers, for those who want other ones than the switches above offer.
+    fn advanced(&mut self, ui: &mut Ui) {
+        let page = &mut self.page.general;
+        if disclosure(ui, Id::unique("advanced"), "Advanced", &mut page.advanced) {
+            page.show_advanced = page.advanced;
+        }
+        if !page.advanced {
+            return;
+        }
+        ui.add_space(8.0);
+        let steps = format!("The most a flight may take, up to {MAX_STEPS}");
+        self.number_row(ui, Number::Steps, &steps, "");
+        ui.add_space(12.0);
+        let cost = "A flight that has cost this much stops. Empty: any cost";
+        self.number_row(ui, Number::Cost, cost, "any");
+        ui.add_space(12.0);
+        let usual = self
+            .setup
+            .as_ref()
+            .map_or_else(|_| String::new(), |s| s.usual_wait().as_secs().to_string());
+        let wait =
+            "Raise it for a slow model on your own computer. Empty: the usual for the service";
+        self.number_row(ui, Number::Wait, wait, &usual);
+    }
+
+    /// One number to type. It counts once the person leaves the field.
+    fn number_row(&mut self, ui: &mut Ui, which: Number, hint: &str, empty: &str) {
+        let typed = |p: &GeneralPage| p.typed.clone().filter(|(n, _)| *n == which);
+        let mut text =
+            typed(&self.page.general).map_or_else(|| which.shown(&self.settings), |(_, text)| text);
+        let mut focused = false;
+        setting_row(ui, which.title(), hint, |ui| {
+            let edit = egui::TextEdit::singleline(&mut text)
+                .id(Id::unique(("number", which.title())))
+                .hint_text(egui::RichText::new(empty).color(INK_MUTED))
+                .font(mono(12.5))
+                .desired_width(72.0);
+            let r = field(ui, edit);
+            name_it(&r, egui::Role::TextInput, which.title());
+            focused = r.has_focus();
+            if r.changed() {
+                self.page.general.typed = Some((which, text.clone()));
+            }
+        });
+        if focused {
+            return;
+        }
+        let Some((_, text)) = typed(&self.page.general) else {
+            return;
+        };
+        match which.set(&mut self.settings, &text) {
+            Ok(()) => {
+                self.page.general.typed = None;
+                self.save_settings();
+            }
+            Err(e) => note(ui, &e, true),
+        }
     }
 
     pub(super) fn voice_page(&mut self, ui: &mut Ui) {
@@ -358,5 +500,41 @@ impl WingmodeApp {
                 true,
             )
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn numbers_are_read_as_people_write_them() {
+        let mut s = Settings::default();
+        for (which, text, shown) in [
+            (Number::Steps, " 25 ", "25"),
+            (Number::Cost, "$0,5", "0.50"),
+            (Number::Cost, "0.005", "0.005"),
+            (Number::Cost, "", ""),
+            (Number::Cost, "0", ""),
+            (Number::Wait, "300", "300"),
+            (Number::Wait, "", ""),
+        ] {
+            which.set(&mut s, text).unwrap();
+            assert_eq!(which.shown(&s), shown, "{which:?} {text}");
+        }
+        let before = s.clone();
+        for (which, text) in [
+            (Number::Steps, ""),
+            (Number::Steps, "0"),
+            (Number::Steps, "101"),
+            (Number::Cost, "-1"),
+            (Number::Cost, "NaN"),
+            (Number::Cost, "a lot"),
+            (Number::Wait, "2"),
+            (Number::Wait, "1e9"),
+        ] {
+            assert!(which.set(&mut s, text).is_err(), "{which:?} {text}");
+            assert_eq!(s, before);
+        }
     }
 }

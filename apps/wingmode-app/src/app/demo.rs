@@ -316,7 +316,7 @@ impl WingmodeApp {
                     self.setup = Setup::new(&self.settings);
                 }
                 self.demo_page(match w {
-                    "settings-flight" => Tab::Flight,
+                    "settings-flight" | "settings-advanced" => Tab::Flight,
                     "settings-safety" => Tab::Safety,
                     "settings-tools" | "settings-tools-none" => Tab::Tools,
                     "settings-voice" => Tab::Voice,
@@ -325,6 +325,10 @@ impl WingmodeApp {
                     "settings-checkup" => Tab::Checkup,
                     _ => Tab::Model,
                 });
+                if w == "settings-advanced" {
+                    self.page.general.advanced = true;
+                    self.page.general.show_advanced = true;
+                }
                 if w == "settings-tools-none" {
                     self.page.tools = Default::default();
                 }

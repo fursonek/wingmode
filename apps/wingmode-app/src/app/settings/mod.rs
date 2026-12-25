@@ -62,7 +62,7 @@ pub struct Page {
     model: model::ModelPage,
     safety: safety::SafetyPage,
     pub tools: tools::ToolsPage,
-    general: general::GeneralPage,
+    pub general: general::GeneralPage,
     privacy: privacy::PrivacyPage,
     checkup: privacy::CheckupPage,
     /// Settings could not be written.
