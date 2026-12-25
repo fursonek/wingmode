@@ -3,7 +3,7 @@
 Wingmode follows [semantic versioning](https://semver.org). Until 1.0 a minor version may change
 settings or the command line; the notes say when it does.
 
-## Unreleased
+## 0.2.0
 
 **Models**
 - Local finds the servers that run on this computer, not only Ollama, and offers to use them. This

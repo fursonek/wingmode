@@ -5432,7 +5432,7 @@ checksum = "589f6da84c646204747d1270a2a5661ea66ed1cced2631d546fdfb155959f9ec"
 
 [[package]]
 name = "wingmode-a11y"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "windows 0.101.0",
  "wingmode-core",
@@ -5440,7 +5440,7 @@ dependencies = [
 
 [[package]]
 name = "wingmode-agent"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde_json",
  "tokio",
@@ -5456,7 +5456,7 @@ dependencies = [
 
 [[package]]
 name = "wingmode-app"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "egui",
  "egui-winit",
@@ -5485,7 +5485,7 @@ dependencies = [
 
 [[package]]
 name = "wingmode-capture"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "tracing",
  "windows 0.101.0",
@@ -5494,7 +5494,7 @@ dependencies = [
 
 [[package]]
 name = "wingmode-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -5520,7 +5520,7 @@ dependencies = [
 
 [[package]]
 name = "wingmode-config"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -5531,7 +5531,7 @@ dependencies = [
 
 [[package]]
 name = "wingmode-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "proptest",
  "serde",
@@ -5540,7 +5540,7 @@ dependencies = [
 
 [[package]]
 name = "wingmode-doctor"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "tokio",
  "wingmode-a11y",
@@ -5555,7 +5555,7 @@ dependencies = [
 
 [[package]]
 name = "wingmode-flightlog"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "rusqlite",
  "serde",
@@ -5567,7 +5567,7 @@ dependencies = [
 
 [[package]]
 name = "wingmode-input"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "proptest",
  "tracing",
@@ -5577,7 +5577,7 @@ dependencies = [
 
 [[package]]
 name = "wingmode-mcp"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64 0.23.1",
  "http",
@@ -5593,7 +5593,7 @@ dependencies = [
 
 [[package]]
 name = "wingmode-models"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anthropic",
  "base64 0.23.1",
@@ -5612,7 +5612,7 @@ dependencies = [
 
 [[package]]
 name = "wingmode-overlay"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "ab_glyph",
  "memmap2",
@@ -5626,7 +5626,7 @@ dependencies = [
 
 [[package]]
 name = "wingmode-safety"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "wingmode-core",
  "wingmode-input",
@@ -5634,11 +5634,11 @@ dependencies = [
 
 [[package]]
 name = "wingmode-theme"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "wingmode-vision"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "fast_image_resize",
  "jpeg-encoder",
@@ -5649,7 +5649,7 @@ dependencies = [
 
 [[package]]
 name = "wingmode-voice"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bzip2 0.6.1",
  "cpal",
