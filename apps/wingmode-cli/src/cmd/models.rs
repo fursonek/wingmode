@@ -4,7 +4,7 @@ use std::process::ExitCode;
 
 use wingmode_config::Settings;
 use wingmode_core::Price;
-use wingmode_models::{AnyProvider, PROVIDERS, Setup};
+use wingmode_models::{AnyProvider, PROVIDERS, Served, Setup};
 
 use crate::term::{danger, ice, muted, volt};
 
@@ -56,7 +56,12 @@ pub fn run() -> anyhow::Result<ExitCode> {
         Ok((host, models)) => {
             println!("{}", ice(&format!("Installed on {host}")));
             for m in models {
-                println!("    {m}");
+                let note = match (&m.alias_of, m.sees) {
+                    (Some(real), _) => format!("another name of {real}"),
+                    (None, Some(false)) => "text only: it cannot see your screen".into(),
+                    _ => String::new(),
+                };
+                println!("    {:<30} {}", m.id, muted(&note));
             }
         }
         Err(e) => println!("{}", muted(&format!("No local model server: {e}"))),
@@ -82,7 +87,7 @@ fn settings_need_key(s: &Setup) -> bool {
 }
 
 /// The host of the local server and the models it has.
-fn installed(settings: &Settings) -> anyhow::Result<(String, Vec<String>)> {
+fn installed(settings: &Settings) -> anyhow::Result<(String, Vec<Served>)> {
     let setup = Setup::new(settings)?;
     let AnyProvider::OpenAiCompat(p) = setup.connect()? else {
         anyhow::bail!("WINGMODE_PROVIDER picks another provider");

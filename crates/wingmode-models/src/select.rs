@@ -235,11 +235,15 @@ impl AnyProvider {
         }
     }
 
-    /// Fails early when Claude has no credential at all; the others say so when asked.
+    /// Before a flight: fails early when Claude has no credential at all (the others say so
+    /// when asked), and finds out which model a local server runs.
     pub async fn check_credentials(&self) -> Result<()> {
         match self {
             Self::Claude(p) => p.check_credentials().await,
-            Self::OpenAiCompat(_) => Ok(()),
+            Self::OpenAiCompat(p) => {
+                p.settle().await;
+                Ok(())
+            }
         }
     }
 
@@ -247,7 +251,10 @@ impl AnyProvider {
     pub async fn test_key(&self) -> Result<()> {
         match self {
             Self::Claude(p) => p.test_key().await,
-            Self::OpenAiCompat(p) => p.test_key().await,
+            Self::OpenAiCompat(p) => {
+                p.settle().await;
+                p.test_key().await
+            }
         }
     }
 }

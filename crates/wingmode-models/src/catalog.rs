@@ -259,6 +259,14 @@ pub fn points_in_thousandths(model: &str) -> bool {
         .any(|p| name.starts_with(p))
 }
 
+/// Whether an address is Ollama's, by its port.
+pub fn is_ollama(url: &str) -> bool {
+    let rest = url.split_once("://").map_or(url, |(_, r)| r);
+    rest.split('/')
+        .next()
+        .is_some_and(|h| h.ends_with(":11434"))
+}
+
 /// Whether an address is this computer or the home network, where nothing leaves for the
 /// internet.
 pub fn is_local(url: &str) -> bool {
@@ -328,6 +336,14 @@ mod tests {
         ] {
             assert!(!points_in_thousandths(m), "{m}");
         }
+    }
+
+    #[test]
+    fn ollama_is_known_by_its_port() {
+        assert!(is_ollama(provider("local").base_url));
+        assert!(is_ollama("http://192.168.1.20:11434"));
+        assert!(!is_ollama("http://127.0.0.1:8080/v1"));
+        assert!(!is_ollama("http://127.0.0.1:8080/:11434"));
     }
 
     #[test]

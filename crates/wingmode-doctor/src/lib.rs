@@ -202,7 +202,7 @@ fn model(setup: &Result<Setup>, online: bool) -> Check {
         Ok(s) => s,
         Err(e) => return Check::bad(NAME, e.to_string()),
     };
-    let label = format!("{} · {} · effort {}", s.name, s.model, s.effort);
+    let label = |model: &str| format!("{} · {model} · effort {}", s.name, s.effort);
     let provider = match s.connect() {
         Ok(p) => p,
         Err(e) => return Check::bad(NAME, e.to_string()),
@@ -224,14 +224,15 @@ fn model(setup: &Result<Setup>, online: bool) -> Check {
         },
     };
     if !online {
-        return Check::good(NAME, format!("{label} · {key}, not tried yet"));
+        return Check::good(NAME, format!("{} · {key}, not tried yet", label(&s.model)));
     }
     let t = Instant::now();
     match rt.block_on(provider.test_key()) {
         Ok(()) => Check::good(
             NAME,
             format!(
-                "{label} · {key}, answered in {} ms",
+                "{} · {key}, answered in {} ms",
+                label(provider.model()),
                 t.elapsed().as_millis()
             ),
         ),

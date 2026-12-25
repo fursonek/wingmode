@@ -3,7 +3,7 @@
 use egui::{Align, Id, Key, Layout, Ui, vec2};
 use wingmode_config::{Settings, mask};
 use wingmode_core::{Price, Result};
-use wingmode_models::{AnyProvider, KeyFrom, PROVIDERS, Setup, catalog};
+use wingmode_models::{AnyProvider, KeyFrom, PROVIDERS, Served, Setup, answering, catalog};
 
 use super::{section_card, switch_row, title};
 use crate::app::WingmodeApp;
@@ -19,8 +19,8 @@ pub struct ModelPage {
     typed: Option<(String, String)>,
     /// The address asked for its models, and what it said.
     asked: Option<String>,
-    asking: Option<Pending<Result<Vec<String>>>>,
-    installed: Option<Result<Vec<String>>>,
+    asking: Option<Pending<Result<Vec<Served>>>>,
+    installed: Option<Result<Vec<Served>>>,
 }
 
 fn price(p: Option<Price>) -> String {
@@ -31,7 +31,7 @@ fn price(p: Option<Price>) -> String {
 }
 
 /// The models a local server has.
-async fn installed(settings: Settings) -> Result<Vec<String>> {
+async fn installed(settings: Settings) -> Result<Vec<Served>> {
     match Setup::new(&settings)?.connect()? {
         AnyProvider::OpenAiCompat(p) => p.list_models().await,
         AnyProvider::Claude(_) => Ok(Vec::new()),
@@ -114,11 +114,18 @@ impl WingmodeApp {
     fn model_list(&mut self, ui: &mut Ui) {
         let info = catalog::provider(&self.settings.provider);
         let local = info.id == "local";
-        let chosen = self
+        let mut chosen = self
             .settings
             .model()
             .map_or(info.default_model(), catalog::current)
             .to_string();
+        // Only Ollama gets a model by being asked for it.
+        let ollama = self
+            .setup
+            .as_ref()
+            .is_ok_and(|s| catalog::is_ollama(&s.base_url));
+        let offered = if local && !ollama { &[] } else { info.models };
+        let mut blind = false;
         let mut pick = None;
         let mut listed = Vec::new();
 
@@ -134,12 +141,22 @@ impl WingmodeApp {
             if local {
                 match &self.page.model.installed {
                     Some(Ok(found)) => {
-                        for id in found {
-                            listed.push(id.clone());
-                            let row = Id::unique(("model", id));
-                            if choice_row(ui, row, *id == chosen, id, "", "installed").clicked() {
-                                pick = Some(id.clone());
+                        if !ollama {
+                            chosen = answering(found, &chosen).to_string();
+                        }
+                        for m in found.iter().filter(|m| m.alias_of.is_none()) {
+                            listed.push(m.id.clone());
+                            let on = m.id == chosen;
+                            let text_only = m.sees == Some(false);
+                            blind |= on && text_only;
+                            let right = if text_only { "text only" } else { "installed" };
+                            let row = Id::unique(("model", &m.id));
+                            if choice_row(ui, row, on, &m.id, "", right).clicked() {
+                                pick = Some(m.id.clone());
                             }
+                        }
+                        if found.is_empty() && !ollama {
+                            note(ui, "The server answers, but it has no model loaded.", true);
                         }
                     }
                     Some(Err(e)) => note(ui, &e.to_string(), true),
@@ -151,7 +168,7 @@ impl WingmodeApp {
                     }
                 }
             }
-            for m in info.models {
+            for m in offered {
                 if listed.iter().any(|l| l == m.id) {
                     continue;
                 }
@@ -176,6 +193,14 @@ impl WingmodeApp {
             }
         });
 
+        if blind {
+            ui.add_space(6.0);
+            note(
+                ui,
+                "This model only reads text, and Wingmode has to show it your screen. Start one that reads pictures.",
+                true,
+            );
+        }
         ui.add_space(10.0);
         // Any other id: a newer model, or one of one's own.
         let mut text = match &self.page.model.typed {

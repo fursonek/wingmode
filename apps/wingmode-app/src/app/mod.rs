@@ -115,7 +115,7 @@ pub struct WingmodeApp {
     key_input: String,
     key_note: Option<(String, bool)>,
     /// A key test running on another thread.
-    key_test: Option<Pending<wingmode_core::Result<()>>>,
+    key_test: Option<Pending<wingmode_core::Result<String>>>,
     starts_with_windows: bool,
 
     voice: voice::Voice,

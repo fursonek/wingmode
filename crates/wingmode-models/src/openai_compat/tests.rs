@@ -247,6 +247,27 @@ fn what_error_statuses_mean() {
         r#"{"error":"this model does not support image input"}"#,
     );
     assert!(e.text.contains("cannot see pictures"), "{}", e.text);
+    // Strata and PolyStrata.
+    let strata = at("http://127.0.0.1:8080/v1");
+    let e = strata.refusal(
+        404,
+        r#"{"error":{"message":"The model 'test-model' is not loaded; currently serving 'qwen3.8-flash-next-iq3_s'","code":"model_not_found"}}"#,
+    );
+    assert_eq!(e.trouble, Trouble::Model);
+    assert!(!e.text.contains("ollama"), "{}", e.text);
+    assert!(
+        e.text
+            .contains("currently serving 'qwen3.8-flash-next-iq3_s'"),
+        "{}",
+        e.text
+    );
+    for said in [
+        "this server was started without the vision encoder (run setup again)",
+        "this engine was started without --vision",
+    ] {
+        let e = strata.refusal(400, &json!({ "error": { "message": said } }).to_string());
+        assert!(e.text.contains("cannot see pictures"), "{}", e.text);
+    }
 }
 
 #[tokio::test]
@@ -275,7 +296,65 @@ async fn lists_models() {
         )
         .mount(&server)
         .await;
-    assert_eq!(provider(&server).list_models().await.unwrap(), ["a", "b"]);
+    let served = provider(&server).list_models().await.unwrap();
+    let ids: Vec<&str> = served.iter().map(|m| m.id.as_str()).collect();
+    assert_eq!(ids, ["a", "b"]);
+    assert_eq!(served[0].sees, None);
+}
+
+/// What Strata lists: the model it runs, its other names, and one that makes pictures.
+fn strata_list() -> Value {
+    let reads =
+        |kinds: &[&str]| json!({ "input_modalities": kinds, "output_modalities": ["text"] });
+    json!({ "object": "list", "data": [
+        { "id": "nemochonk-ultra", "owned_by": "strata", "architecture": reads(&["text", "image"]) },
+        { "id": "my-model", "alias_of": "nemochonk-ultra", "architecture": reads(&["text", "image"]) },
+        { "id": "qwen-image", "architecture":
+            { "input_modalities": ["text"], "output_modalities": ["image"] } },
+    ] })
+}
+
+#[tokio::test]
+async fn the_model_a_server_runs_is_the_one_that_counts() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/v1/models"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(strata_list()))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(body_partial_json(json!({ "model": "nemochonk-ultra" })))
+        .respond_with(done())
+        .expect(1)
+        .mount(&server)
+        .await;
+    let p = provider(&server);
+    let served = p.list_models().await.unwrap();
+    let ids: Vec<&str> = served.iter().map(|m| m.id.as_str()).collect();
+    assert_eq!(ids, ["my-model", "nemochonk-ultra"]);
+    assert!(served.iter().all(|m| m.sees == Some(true)));
+
+    assert_eq!(p.model(), "test-model");
+    p.settle().await;
+    assert_eq!(p.model(), "nemochonk-ultra");
+    p.plan(&PlanRequest::default()).await.unwrap();
+}
+
+#[test]
+fn only_a_server_with_one_model_answers_for_every_name() {
+    let m = |id: &str, alias_of: Option<&str>| Served {
+        id: id.into(),
+        sees: None,
+        alias_of: alias_of.map(Into::into),
+    };
+    let one = [m("real", None), m("nick", Some("real"))];
+    for asked in ["real", "nick", "something else"] {
+        assert_eq!(answering(&one, asked), "real");
+    }
+    let two = [m("a", None), m("b", None)];
+    assert_eq!(answering(&two, "b"), "b");
+    assert_eq!(answering(&two, "c"), "c");
+    assert_eq!(answering(&[], "c"), "c");
 }
 
 /// The key and the screenshot must not follow a redirect to another host.

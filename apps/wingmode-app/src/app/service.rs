@@ -147,7 +147,9 @@ impl WingmodeApp {
         };
         self.key_note = Some((format!("Asking {}…", setup.name), false));
         self.key_test = Some(Pending::ask(ctx, move || async move {
-            setup.connect()?.test_key().await
+            let provider = setup.connect()?;
+            provider.test_key().await?;
+            Ok(provider.model().to_string())
         }));
     }
 
@@ -157,10 +159,7 @@ impl WingmodeApp {
         };
         self.key_test = None;
         self.key_note = Some(match done {
-            Ok(()) => {
-                let model = self.setup.as_ref().map_or("", |s| s.model.as_str());
-                (format!("Works with {}.", catalog::name_of(model)), false)
-            }
+            Ok(model) => (format!("Works with {}.", catalog::name_of(&model)), false),
             Err(e) => (e.to_string(), true),
         });
     }

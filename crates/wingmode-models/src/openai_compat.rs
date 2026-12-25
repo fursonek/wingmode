@@ -1,12 +1,12 @@
 //! A client for OpenAI-compatible chat completions: OpenAI, OpenRouter, Gemini's compatible
-//! endpoint, Ollama, llama.cpp `llama-server`, LM Studio, vLLM.
+//! endpoint, Ollama, llama.cpp `llama-server`, LM Studio, vLLM, Strata, PolyStrata.
 //!
 //! These servers agree on the outline and differ in the details (`max_tokens` or
 //! `max_completion_tokens`, whether `temperature` or `reasoning_effort` is allowed). The client
 //! starts with what is right for the address, and when a server names a field it does not take,
 //! drops that field and asks again.
 
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 use base64::Engine as _;
@@ -15,7 +15,7 @@ use wingmode_core::{
     Error, PlanReply, PlanRequest, Provider, Result, ServiceError, Trouble, Usage,
 };
 
-use crate::catalog::{is_local, points_in_thousandths};
+use crate::catalog::{is_local, is_ollama, points_in_thousandths};
 use crate::lines::{Lines, answer};
 
 /// Reasoning counts against the reply's limit, so a model that thinks gets at least this much.
@@ -128,8 +128,53 @@ impl Shape {
     }
 }
 
+/// A model that a server offers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Served {
+    pub id: String,
+    /// Whether it reads pictures. Most servers do not say.
+    pub sees: Option<bool>,
+    /// This is only another name for that model.
+    pub alias_of: Option<String>,
+}
+
+impl Served {
+    /// One entry of a model list, unless it is something that does not write text.
+    fn read(v: &Value) -> Option<Self> {
+        let takes = |way: &str, what: &str| {
+            let kinds = v.pointer(way)?.as_array()?;
+            Some(kinds.iter().any(|k| k.as_str() == Some(what)))
+        };
+        if takes("/architecture/output_modalities", "text") == Some(false) {
+            return None;
+        }
+        let id = v.get("id")?.as_str()?;
+        Some(Self {
+            // Gemini prefixes its ids.
+            id: id.strip_prefix("models/").unwrap_or(id).to_string(),
+            sees: takes("/architecture/input_modalities", "image"),
+            alias_of: v.get("alias_of").and_then(Value::as_str).map(Into::into),
+        })
+    }
+}
+
+/// Which model really answers when a server that has `served` is asked for `asked`. Servers
+/// with one model loaded answer with that one, whatever the request says.
+pub fn answering<'a>(served: &'a [Served], asked: &'a str) -> &'a str {
+    if let Some(m) = served.iter().find(|m| m.id == asked) {
+        return m.alias_of.as_deref().unwrap_or(&m.id);
+    }
+    let mut own = served.iter().filter(|m| m.alias_of.is_none());
+    match (own.next(), own.next()) {
+        (Some(only), None) => &only.id,
+        _ => asked,
+    }
+}
+
 pub struct OpenAiCompat {
     cfg: OpenAiCompatConfig,
+    /// The model that answers, when it is not the one in the settings.
+    served: OnceLock<String>,
     client: reqwest::Client,
     local: bool,
     shape: Mutex<Shape>,
@@ -153,13 +198,36 @@ impl OpenAiCompat {
         Ok(Self {
             local: is_local(&cfg.base_url),
             shape: Mutex::new(Shape::for_url(&cfg.base_url)),
+            served: OnceLock::new(),
             cfg,
             client,
         })
     }
 
     pub fn model(&self) -> &str {
-        &self.cfg.model
+        self.served.get().unwrap_or(&self.cfg.model)
+    }
+
+    /// Finds out which model a local server really runs. How a model points at the screen goes
+    /// by its name, so a wrong name means wrong clicks. Ollama needs no asking: it refuses a
+    /// model it does not have.
+    pub async fn settle(&self) {
+        if !self.local || is_ollama(&self.cfg.base_url) {
+            return;
+        }
+        // Whatever goes wrong here goes wrong again with the first request, which says so.
+        let Ok(served) = self.list_models().await else {
+            return;
+        };
+        let real = answering(&served, &self.cfg.model);
+        if real != self.cfg.model {
+            tracing::info!(
+                asked = self.cfg.model,
+                real,
+                "the server runs another model"
+            );
+            let _ = self.served.set(real.to_string());
+        }
     }
 
     pub fn name(&self) -> &str {
@@ -188,7 +256,7 @@ impl OpenAiCompat {
         }
         content.push(json!({ "type": "text", "text": req.user }));
         let mut body = json!({
-            "model": self.cfg.model,
+            "model": self.model(),
             "messages": [
                 { "role": "system", "content": req.system },
                 { "role": "user", "content": content }
@@ -266,9 +334,12 @@ impl OpenAiCompat {
             .say(if e.is_timeout() {
                 format!("The model at {at} took too long to answer. Try a smaller model.")
             } else {
-                format!(
-                    "Nothing answers at {at}. Start Ollama (or your model server) and try again."
-                )
+                let what = if is_ollama(at) {
+                    "Ollama (or your model server)"
+                } else {
+                    "your model server"
+                };
+                format!("Nothing answers at {at}. Start {what} and try again.")
             })
             .into()
     }
@@ -284,6 +355,7 @@ impl OpenAiCompat {
                 "not allowed",
                 "unsupported",
                 "invalid content type",
+                "started without",
             ]);
         let trouble = match status {
             401 | 403 if has(&["quota", "billing"]) => Trouble::Credit,
@@ -301,13 +373,17 @@ impl OpenAiCompat {
         };
         let detail = format!("HTTP {status}: {said}");
         let e = ServiceError::new(&self.cfg.name, trouble, &detail);
-        let (name, model) = (&self.cfg.name, &self.cfg.model);
+        let (name, model) = (&self.cfg.name, self.model());
         match trouble {
             Trouble::Model if blind => e.say(format!(
                 "{model} cannot see pictures. Pick a model with vision in Settings."
             )),
-            Trouble::Model if self.local => e.say(format!(
+            Trouble::Model if is_ollama(&self.cfg.base_url) => e.say(format!(
                 "{model} is not on this computer yet. Run `ollama pull {model}`, then try again."
+            )),
+            Trouble::Model if self.local => e.say(format!(
+                "The server at {} does not run {model}. Pick one it has in Settings. It said: {said}",
+                self.cfg.base_url
             )),
             Trouble::Model => e.say(format!(
                 "{name} has no model called {model} for this key. Pick another in Settings."
@@ -372,7 +448,7 @@ impl OpenAiCompat {
     }
 
     /// The models the server has, for picking one. Local servers list what is installed.
-    pub async fn list_models(&self) -> Result<Vec<String>> {
+    pub async fn list_models(&self) -> Result<Vec<Served>> {
         let resp = self
             .models_request()
             .send()
@@ -385,17 +461,15 @@ impl OpenAiCompat {
         }
         let v: Value = serde_json::from_str(&text)
             .map_err(|e| Error::Model(format!("the model list is not JSON: {e}")))?;
-        let mut ids: Vec<String> = v
+        let mut served: Vec<Served> = v
             .get("data")
             .and_then(Value::as_array)
             .into_iter()
             .flatten()
-            .filter_map(|m| m.get("id")?.as_str())
-            // Gemini prefixes its ids.
-            .map(|id| id.strip_prefix("models/").unwrap_or(id).to_string())
+            .filter_map(Served::read)
             .collect();
-        ids.sort_unstable();
-        Ok(ids)
+        served.sort_unstable_by(|a, b| a.id.cmp(&b.id));
+        Ok(served)
     }
 }
 
@@ -514,7 +588,7 @@ impl Sse {
 
 impl Provider for OpenAiCompat {
     fn points_in_thousandths(&self) -> bool {
-        points_in_thousandths(&self.cfg.model)
+        points_in_thousandths(self.model())
     }
 
     fn warm(&self) -> impl Future<Output = ()> + Send + 'static {
