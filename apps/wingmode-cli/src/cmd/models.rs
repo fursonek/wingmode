@@ -5,7 +5,7 @@ use std::process::ExitCode;
 use wingmode_config::Settings;
 use wingmode_core::Price;
 use wingmode_models::local::{self, Found};
-use wingmode_models::{AnyProvider, PROVIDERS, Served, Setup};
+use wingmode_models::{AnyProvider, PROVIDERS, Served, Setup, answering, catalog};
 
 use crate::term::{danger, ice, muted, volt};
 
@@ -18,12 +18,31 @@ fn cost(price: Option<Price>) -> String {
 
 pub fn run() -> anyhow::Result<ExitCode> {
     let settings = Settings::load();
-    let active = Setup::new(&settings)?;
+    let mut active = Setup::new(&settings)?;
+    let local = Settings {
+        provider: "local".into(),
+        ..settings
+    };
+    let installed = installed(&local);
+    // A server that runs one model answers with that one, whatever it is asked for.
+    if active.is_local()
+        && !catalog::is_ollama(&active.base_url)
+        && let Ok((_, models)) = &installed
+    {
+        active.model = answering(models, &active.model).to_string();
+    }
+    let mark = |id: &str| {
+        if active.model == id {
+            volt("●")
+        } else {
+            " ".into()
+        }
+    };
     for p in &PROVIDERS {
         println!("{}  {}", ice(p.name), muted(p.id));
         for m in p.models {
-            let mark = if active.provider.is_some_and(|a| a.id == p.id) && active.model == m.id {
-                volt("●")
+            let mark = if active.provider.is_some_and(|a| a.id == p.id) {
+                mark(m.id)
             } else {
                 " ".into()
             };
@@ -45,11 +64,7 @@ pub fn run() -> anyhow::Result<ExitCode> {
     }
 
     println!();
-    let local = Settings {
-        provider: "local".into(),
-        ..settings
-    };
-    match installed(&local) {
+    match installed {
         Ok((host, models)) if models.is_empty() => println!(
             "{}",
             muted(&format!("The local server at {host} has no models yet."))
@@ -62,7 +77,12 @@ pub fn run() -> anyhow::Result<ExitCode> {
                     (None, Some(false)) => "text only: it cannot see your screen".into(),
                     _ => String::new(),
                 };
-                println!("    {:<30} {}", m.id, muted(&note));
+                let mark = if active.is_local() {
+                    mark(&m.id)
+                } else {
+                    " ".into()
+                };
+                println!("  {mark} {:<30} {}", m.id, muted(&note));
             }
         }
         Err(e) => println!("{}", muted(&format!("No local model server: {e}"))),
