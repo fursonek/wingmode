@@ -250,13 +250,26 @@ pub fn price_of(model: &str) -> Option<Price> {
 }
 
 /// Models trained to point in thousandths of the picture instead of its pixels. Qwen 2.5 and
-/// earlier point in pixels.
+/// earlier point in pixels. Mistral says so in its guide to Large 4; its Mistral 5 is taken to
+/// do the same. Ornith and Tiel are made from Qwen 3.
 pub fn points_in_thousandths(model: &str) -> bool {
     let m = model.to_ascii_lowercase();
     let name = m.rsplit('/').next().unwrap_or(&m);
-    ["gemini", "qwen3", "qwen-3", "qwen4", "qwen-4", "glm-"]
-        .iter()
-        .any(|p| name.starts_with(p))
+    [
+        "gemini",
+        "qwen3",
+        "qwen-3",
+        "qwen4",
+        "qwen-4",
+        "glm-",
+        "mistral-large-4",
+        "mistral-5",
+        "nemochonk",
+        "ornith",
+        "tiel",
+    ]
+    .iter()
+    .any(|p| name.starts_with(p))
 }
 
 /// Whether an address is Ollama's, by its port.
@@ -325,6 +338,10 @@ mod tests {
             "qwen3.8:27b",
             "qwen/qwen4-max",
             "z-ai/glm-5.4",
+            "mistralai/mistral-large-4",
+            "nemochonk-nano-95b-a7b-compact",
+            "mistralai/NemoChonk-Nano-95B-A7B-Preview",
+            "ornith-1.5-35b-a3b",
         ] {
             assert!(points_in_thousandths(m), "{m}");
         }
@@ -333,6 +350,7 @@ mod tests {
             "gpt-6-luna",
             "qwen2.5vl:7b",
             "openai/gpt-6-luna",
+            "mistral-small3.2:24b",
         ] {
             assert!(!points_in_thousandths(m), "{m}");
         }
