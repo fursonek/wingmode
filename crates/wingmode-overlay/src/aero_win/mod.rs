@@ -19,11 +19,11 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DestroyWindow, DispatchMessageW, GWL_EXSTYLE, GetCursorPos, GetMessageW,
-    GetWindowLongPtrW, HWND_TOPMOST, KillTimer, MSG, PostThreadMessageW, RegisterClassW, SW_HIDE,
-    SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetForegroundWindow, SetTimer,
-    SetWindowLongPtrW, SetWindowPos, ShowWindow, TranslateMessage, WM_APP, WM_QUIT, WM_TIMER,
-    WNDCLASSW, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+    CreateWindowExW, DestroyWindow, DispatchMessageW, GWL_EXSTYLE, GetCursorPos, GetWindowLongPtrW,
+    HWND_TOPMOST, MSG, PM_REMOVE, PeekMessageW, PostThreadMessageW, RegisterClassW, SW_HIDE,
+    SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetForegroundWindow,
+    SetWindowLongPtrW, SetWindowPos, ShowWindow, TranslateMessage, WM_APP, WM_QUIT, WNDCLASSW,
+    WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
 use windows::core::w;
 use wingmode_core::{Error, Result};
@@ -33,17 +33,17 @@ use crate::island::{
     HitTarget, IslandHit, IslandSnapshot, IslandView, Motion, REST_BREATH, render_island,
 };
 use crate::layered::{Surface, exclude_from_capture, present};
+use crate::pace::{self, Alarm, Refresh};
 
 const WM_WAKE: u32 = WM_APP + 10;
-const TIMER_ANIM: usize = 42;
-/// Frame pace while something moves (the system timer rounds it to its ~64 Hz tick).
-const FRAME_FAST_MS: u32 = 8;
-/// Frame pace at rest, when only the mark breathes.
-const FRAME_CALM_MS: u32 = 50;
+/// With reduced motion nothing breathes: this often is enough to follow the pointer,
+const STILL: Duration = Duration::from_millis(50);
+/// ... and the picture is only drawn again to be sure it is right.
+const STILL_PICTURE: Duration = Duration::from_secs(1);
 /// The resting mark breathes this many times, then holds still: nothing to draw, no work.
 const BREATHS: f64 = 3.0;
 /// ... and the island looks up only this often. The pointer reaching it wakes it at once.
-const ASLEEP_MS: u32 = 2000;
+const ASLEEP: Duration = Duration::from_secs(2);
 /// Hovering a working island this long opens its steps (the agent's own cursor only passes).
 const STEPS_DWELL: Duration = Duration::from_millis(350);
 /// Leaving the island this briefly does not count as leaving.
@@ -247,9 +247,14 @@ struct Inner {
     /// The button went down in the text: moving selects.
     selecting: bool,
     passthrough: bool,
-    fast_timer: bool,
-    /// The timer ticks at [`ASLEEP_MS`].
-    slow_timer: bool,
+    /// Something moves: pictures come as fast as the monitor shows them.
+    moving: bool,
+    /// When to look again; never while hidden.
+    due: Option<Instant>,
+    /// When it last looked.
+    looked_at: Instant,
+    /// What drawing a picture takes, evened out.
+    cost: Duration,
     /// The last time something moved.
     rested_at: Instant,
     /// How long the pointer has rested on the island.
@@ -301,7 +306,7 @@ impl Inner {
             .state
             .as_ref()
             .is_some_and(|s| s.view == IslandView::Idle);
-        if !resting || self.fast_timer || self.hover {
+        if !resting || self.moving || self.hover {
             return false;
         }
         let drawn = self.last_render.duration_since(self.started).as_secs_f64();
@@ -383,6 +388,7 @@ impl Inner {
             }
             return false;
         };
+        let began = Instant::now();
         let expanded = self.expanded();
         let moving = self
             .motion
@@ -421,33 +427,61 @@ impl Inner {
         ) {
             post.show_noactivate = true;
         }
+        self.cost = (self.cost * 7 + began.elapsed()) / 8;
+        tracing::trace!(moving, cost = ?self.cost, "picture");
         if bump_topmost || was_hidden {
             post.bump_topmost = true;
         }
         moving
     }
 
-    /// Fast frames while anything moves, slow ones at rest.
+    /// Sets the time of the next look.
     fn pace(&mut self, moving: bool) {
-        if moving != self.fast_timer || self.slow_timer {
-            self.fast_timer = moving;
-            self.slow_timer = false;
-            self.set_timer(if moving { FRAME_FAST_MS } else { FRAME_CALM_MS });
+        self.moving = moving;
+        let animate = self.state.as_ref().is_some_and(|s| s.animate);
+        self.due = Some(if moving || animate {
+            let refresh = Refresh::read();
+            let gap = if moving {
+                pace::moving(refresh.every, self.cost)
+            } else {
+                pace::resting(refresh.every, self.cost)
+            };
+            refresh.after(self.looked_at, gap, Instant::now())
+        } else {
+            self.looked_at + STILL
+        });
+    }
+
+    /// Something changed: look at once, unless the next picture is about to come anyway.
+    fn hurry(&mut self) {
+        if !self.moving {
+            self.moving = true;
+            self.due = Some(Instant::now());
         }
     }
 
-    /// Nothing to draw until something happens.
-    fn doze(&mut self) {
-        if !self.slow_timer {
-            self.slow_timer = true;
-            self.set_timer(ASLEEP_MS);
-        }
+    /// Draws and sets the time of the next look.
+    fn draw(&mut self, bump_topmost: bool, post: &mut Post) {
+        self.looked_at = Instant::now();
+        let moving = self.render_now(bump_topmost, post);
+        self.pace(moving);
     }
 
-    fn set_timer(&self, ms: u32) {
-        // SAFETY: re-arms our own window's timer (the same id replaces it).
-        unsafe {
-            SetTimer(Some(self.hwnd), TIMER_ANIM, ms, None);
+    /// The time has come to look: where the pointer is, and what has moved.
+    fn look(&mut self, post: &mut Post) {
+        self.looked_at = Instant::now();
+        let Some(animate) = self.state.as_ref().map(|s| s.animate) else {
+            self.due = None;
+            return;
+        };
+        let changed = self.update_hover(post);
+        if self.asleep() && !changed {
+            self.due = Some(self.looked_at + ASLEEP);
+        } else if !animate && !self.moving && !changed && self.last_render.elapsed() < STILL_PICTURE
+        {
+            self.pace(false);
+        } else {
+            self.draw(false, post);
         }
     }
 }
@@ -540,8 +574,10 @@ fn run(
                 talk_down: false,
                 selecting: false,
                 passthrough: false,
-                fast_timer: false,
-                slow_timer: false,
+                moving: false,
+                due: None,
+                looked_at: Instant::now(),
+                cost: Duration::ZERO,
                 hover_since: None,
                 motion: Motion::default(),
                 started: Instant::now(),
@@ -549,100 +585,87 @@ fn run(
                 last_render: Instant::now(),
             });
         });
-        SetTimer(Some(hwnd), TIMER_ANIM, FRAME_CALM_MS, None);
         let _ = ready.send(Ok(GetCurrentThreadId()));
 
+        let alarm = Alarm::new();
         let mut msg = MSG::default();
-        while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
-            if msg.message == WM_WAKE {
-                let mut last_cmd = None;
-                let mut focus_req = false;
-                while let Ok(c) = rx.try_recv() {
-                    match c {
-                        Cmd::Focus => focus_req = true,
-                        other => last_cmd = Some(other),
+        'run: loop {
+            while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                match msg.message {
+                    WM_QUIT => break 'run,
+                    WM_WAKE => hear(hwnd, &rx),
+                    _ => {
+                        let _ = TranslateMessage(&msg);
+                        DispatchMessageW(&msg);
                     }
                 }
-                with_inner(hwnd, |inner, post| {
-                    if let Some(cmd) = last_cmd {
-                        match cmd {
-                            Cmd::Hide => {
-                                inner.state = None;
-                                inner.hovered = None;
-                                inner.motion = Motion::default();
-                                inner.started = Instant::now();
-                                inner.rested_at = inner.started;
-                                inner.hover_since = None;
-                                inner.set_passthrough(false);
-                                if inner.visible {
-                                    inner.visible = false;
-                                    post.hide = true;
-                                }
-                            }
-                            Cmd::Show(st) => {
-                                let unchanged =
-                                    inner.state.as_ref() == Some(st.as_ref()) && inner.visible;
-                                if !unchanged {
-                                    let prev = inner.state.as_ref().map(|s| s.view.clone());
-                                    let bump = prev.as_ref().is_none_or(|p| {
-                                        std::mem::discriminant(p)
-                                            != std::mem::discriminant(&st.view)
-                                    });
-                                    inner.set_passthrough(st.passthrough);
-                                    let expanded = matches!(st.view, IslandView::Fly { .. })
-                                        && inner
-                                            .hover_since
-                                            .is_some_and(|t| t.elapsed() >= STEPS_DWELL);
-                                    let now = inner.clock();
-                                    inner.motion.observe(now, prev.as_ref(), &st.view, expanded);
-                                    inner.state = Some(*st);
-                                    let moving = inner.render_now(bump, post);
-                                    inner.pace(moving);
-                                }
-                            }
-                            Cmd::Focus => {}
-                        }
-                    }
-                    if focus_req && inner.state.is_some() {
-                        inner.focused = true;
-                        let moving = inner.render_now(true, post);
-                        inner.pace(moving);
-                        post.focus = true;
-                    }
-                });
-                continue;
             }
-            if msg.message == WM_TIMER && msg.hwnd == hwnd && msg.wParam.0 == TIMER_ANIM {
-                with_inner(hwnd, |inner, post| {
-                    if inner.state.is_none() {
-                        return;
-                    }
-                    let changed = inner.update_hover(post);
-                    if inner.asleep() && !changed {
-                        inner.doze();
-                        return;
-                    }
-                    let animate = inner.state.as_ref().is_some_and(|s| s.animate);
-                    // At rest only the mark breathes: a few frames a second is plenty.
-                    let min = if inner.fast_timer {
-                        Duration::ZERO
-                    } else {
-                        Duration::from_millis(if animate { 90 } else { 1000 })
-                    };
-                    if inner.last_render.elapsed() >= min {
-                        let moving = inner.render_now(false, post);
-                        inner.pace(moving);
-                    }
-                });
-                continue;
+            let due = INNER.with(|cell| cell.borrow().as_ref().and_then(|inner| inner.due));
+            if due.is_some_and(|at| at <= Instant::now()) {
+                with_inner(hwnd, Inner::look);
+            } else {
+                alarm.wait(due);
             }
-            let _ = TranslateMessage(&msg);
-            DispatchMessageW(&msg);
         }
-        let _ = KillTimer(Some(hwnd), TIMER_ANIM);
         INNER.with(|cell| {
             drop(cell.borrow_mut().take());
         });
         let _ = DestroyWindow(hwnd);
     }
+}
+
+/// What the app asked for since the last time: only the newest state counts.
+fn hear(hwnd: HWND, rx: &Receiver<Cmd>) {
+    let mut last = None;
+    let mut focus = false;
+    while let Ok(c) = rx.try_recv() {
+        match c {
+            Cmd::Focus => focus = true,
+            other => last = Some(other),
+        }
+    }
+    with_inner(hwnd, |inner, post| {
+        match last {
+            Some(Cmd::Hide) => {
+                inner.state = None;
+                inner.hovered = None;
+                inner.motion = Motion::default();
+                inner.started = Instant::now();
+                inner.rested_at = inner.started;
+                inner.hover_since = None;
+                inner.moving = false;
+                inner.due = None;
+                inner.set_passthrough(false);
+                if inner.visible {
+                    inner.visible = false;
+                    post.hide = true;
+                }
+            }
+            Some(Cmd::Show(st)) if inner.state.as_ref() != Some(&*st) || !inner.visible => {
+                let prev = inner.state.as_ref().map(|s| s.view.clone());
+                let bump = prev
+                    .as_ref()
+                    .is_none_or(|p| std::mem::discriminant(p) != std::mem::discriminant(&st.view));
+                inner.set_passthrough(st.passthrough);
+                let expanded = matches!(st.view, IslandView::Fly { .. })
+                    && inner
+                        .hover_since
+                        .is_some_and(|t| t.elapsed() >= STEPS_DWELL);
+                let now = inner.clock();
+                inner.motion.observe(now, prev.as_ref(), &st.view, expanded);
+                inner.state = Some(*st);
+                // While it moves, the next picture is a few milliseconds away and shows this
+                // too: one more in between would only break the rhythm.
+                if bump || !inner.visible || !inner.moving {
+                    inner.draw(bump, post);
+                }
+            }
+            _ => {}
+        }
+        if focus && inner.state.is_some() {
+            inner.focused = true;
+            inner.draw(true, post);
+            post.focus = true;
+        }
+    });
 }

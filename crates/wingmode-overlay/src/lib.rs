@@ -9,6 +9,8 @@ pub mod island;
 mod layered;
 pub mod mark;
 #[cfg(windows)]
+mod pace;
+#[cfg(windows)]
 mod system;
 pub mod system_fonts;
 mod text;

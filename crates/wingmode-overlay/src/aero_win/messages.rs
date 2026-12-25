@@ -1,7 +1,5 @@
 //! What the Island's window hears: the mouse, the keyboard and Windows itself.
 
-use std::time::Duration;
-
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard};
 use windows::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
@@ -15,7 +13,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_SETCURSOR, WM_SETFOCUS,
 };
 
-use super::{AeroEvent, FRAME_FAST_MS, INNER, send_event, with_inner};
+use super::{AeroEvent, INNER, send_event, with_inner};
 use crate::island::typing::{Edit, Step};
 use crate::island::{IslandHit, IslandView};
 
@@ -188,13 +186,8 @@ pub(super) unsafe extern "system" fn wndproc(
                     }
                     inner.tracking_leave = true;
                 }
-                if inner.update_hover(post)
-                    && inner.last_render.elapsed()
-                        >= Duration::from_millis(u64::from(FRAME_FAST_MS))
-                {
-                    let moving = inner.render_now(false, post);
-                    let _ = moving;
-                    inner.pace(true);
+                if inner.update_hover(post) {
+                    inner.hurry();
                 }
             });
             return LRESULT(0);
@@ -203,9 +196,7 @@ pub(super) unsafe extern "system" fn wndproc(
             with_inner(hwnd, |inner, post| {
                 inner.tracking_leave = false;
                 if inner.update_hover(post) {
-                    let moving = inner.render_now(false, post);
-                    let _ = moving;
-                    inner.pace(true);
+                    inner.hurry();
                 }
             });
             return LRESULT(0);
