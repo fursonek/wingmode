@@ -30,7 +30,8 @@ account and no telemetry. It is a native program written in Rust, with no browse
 1. Download the installer from [the latest release](../../releases/latest) and run it. It installs
    for you alone and needs no administrator rights. There is also a zip that runs from any folder.
 2. Pick a model and paste a key, or choose **Local** and use
-   [Ollama](https://ollama.com) or LM Studio.
+   [Ollama](https://ollama.com), LM Studio or
+   [another server](#a-model-on-your-own-computer).
 3. Press <kbd>Ctrl</kbd> <kbd>Space</kbd> in any app and say what to do, or hold it while you
    talk. To type instead, point at the Island and pick the keyboard.
 
@@ -110,6 +111,25 @@ date, open an issue.</sub>
 
 You can type the id of any other model too. The Island shows what each task has cost, and you can
 set an amount at which it stops. On Claude Haiku 5.5 a step costs a few hundredths of a cent.
+
+### A model on your own computer
+
+Start the server, then pick **Local** on the Model page. Wingmode finds Ollama, LM Studio and
+anything on port 8080 by itself and offers to use it. For any other address, type it in.
+
+| Server | Its address | Before you start |
+|---|---|---|
+| [Ollama](https://ollama.com) | `http://localhost:11434/v1` | `ollama pull qwen3-vl:8b` |
+| LM Studio | `http://127.0.0.1:1234/v1` | Load a model that sees pictures and start its server |
+| [Strata](https://github.com/Niko1221/Strata) | `http://127.0.0.1:8080/v1` | Run `strata launch`, pick a model that reads pictures and leave Pictures on |
+| [PolyStrata](https://github.com/simplexai-labs/PolyStrata) | `http://127.0.0.1:8080/v1` | Say yes to "Images?" in its setup |
+
+Wingmode shows the model your screen, so one that only reads text does not work; the Model page
+marks those. How a model is compressed is up to the server and makes no difference to Wingmode. If
+a large model answers too slowly, give it more time on the Flight page, under **Advanced**.
+
+Strata and PolyStrata are supported from their documentation and code. Nobody has reported a
+flight on them yet, so tell us how yours goes.
 
 Keys are kept in Windows Credential Manager, never in a file. **Local only** in the settings
 refuses every model that is not on your computer or your network.

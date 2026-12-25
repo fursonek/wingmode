@@ -3,6 +3,28 @@
 Wingmode follows [semantic versioning](https://semver.org). Until 1.0 a minor version may change
 settings or the command line; the notes say when it does.
 
+## Unreleased
+
+**Models**
+- Local finds the servers that run on this computer, not only Ollama, and offers to use them. This
+  covers Strata and PolyStrata.
+- Wingmode asks a local server which model it really runs and goes by that name. Before, a name
+  that did not match could send clicks to the wrong place.
+- Mistral Large 4, Mistral 5, Ornith and Tiel are taken to point in thousandths of the picture, not
+  in pixels.
+- Models that only read text are marked.
+- Messages about a local server no longer tell you to use `ollama pull` when it is not Ollama, and
+  a slow answer is no longer called a missing connection.
+
+**Settings**
+- Animations: as in Windows, on or off.
+- Advanced, on the Flight page: the exact number of steps, the exact cost, and how long to wait for
+  the model. On the command line the new names are `animations` and `model-wait`.
+
+**The Island**
+- It moves in step with the monitor, at up to 144 pictures a second. It used to be held to about 60,
+  and to 8 while it rested. Asleep it still draws nothing.
+
 ## 0.1.0
 
 The first release, for Windows 10 and 11.
