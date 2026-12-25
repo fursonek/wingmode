@@ -19,7 +19,7 @@ pub struct Launch {
     pub task: Option<String>,
     /// Show a made-up state, to look at it without flying. On the Island: idle, idle-hover,
     /// notice, voice, type, type-only, type-empty, recents, flying, hold, done, answer, preview, error. In the
-    /// window: history, history-none, settings (settings-flight, settings-safety, …), voice-get,
+    /// window: history, history-none, settings (settings-local, settings-flight, …), voice-get,
     /// voice-download, welcome, welcome2, welcome3, welcome4.
     pub demo: Option<String>,
     /// Open on this monitor (as `wingmode doctor` numbers them), without taking focus.

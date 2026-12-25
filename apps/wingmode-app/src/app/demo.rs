@@ -308,6 +308,13 @@ impl WingmodeApp {
             "flying" => self.demo_flying = true,
             w if w.starts_with("settings") => {
                 self.settings.deny = vec!["Signal".into(), "payroll".into(), "mybank.com".into()];
+                if w.starts_with("settings-local") {
+                    self.settings.provider = "local".into();
+                    if w == "settings-local-used" {
+                        self.settings.local_url = "http://127.0.0.1:8080/v1".into();
+                    }
+                    self.setup = Setup::new(&self.settings);
+                }
                 self.demo_page(match w {
                     "settings-flight" => Tab::Flight,
                     "settings-safety" => Tab::Safety,

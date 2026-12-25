@@ -21,6 +21,9 @@ use crate::lines::{Lines, answer};
 /// Reasoning counts against the reply's limit, so a model that thinks gets at least this much.
 const MIN_THINKING_TOKENS: u32 = 4096;
 
+/// How long a list of models may take.
+const LIST_PATIENCE: Duration = Duration::from_secs(8);
+
 #[derive(Debug, Clone)]
 pub struct OpenAiCompatConfig {
     /// The service's name, for messages to the person.
@@ -436,11 +439,11 @@ impl OpenAiCompat {
         self.plan(&req).await.map(|_| ())
     }
 
-    fn models_request(&self) -> reqwest::RequestBuilder {
+    fn models_request(&self, patience: Duration) -> reqwest::RequestBuilder {
         let http = self
             .client
             .get(format!("{}/models", self.cfg.base_url))
-            .timeout(Duration::from_secs(8));
+            .timeout(patience);
         match &self.cfg.api_key {
             Some(key) => http.bearer_auth(key),
             None => http,
@@ -449,8 +452,12 @@ impl OpenAiCompat {
 
     /// The models the server has, for picking one. Local servers list what is installed.
     pub async fn list_models(&self) -> Result<Vec<Served>> {
+        self.list_models_within(LIST_PATIENCE).await
+    }
+
+    pub(crate) async fn list_models_within(&self, patience: Duration) -> Result<Vec<Served>> {
         let resp = self
-            .models_request()
+            .models_request(patience)
             .send()
             .await
             .map_err(|e| self.network(e))?;
@@ -592,7 +599,7 @@ impl Provider for OpenAiCompat {
     }
 
     fn warm(&self) -> impl Future<Output = ()> + Send + 'static {
-        let http = self.models_request();
+        let http = self.models_request(LIST_PATIENCE);
         async move {
             let t = std::time::Instant::now();
             let ok = http.send().await.is_ok();

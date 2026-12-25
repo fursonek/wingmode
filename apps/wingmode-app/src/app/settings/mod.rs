@@ -147,6 +147,7 @@ impl WingmodeApp {
             Tab::Safety if self.demo => self.page.safety.pretend(),
             Tab::Safety => self.page.safety.look_around(),
             Tab::Tools if self.demo => self.page.tools.pretend(),
+            Tab::Model if self.demo => self.page.model.pretend(&self.settings.local_url),
             Tab::Privacy => self.page.privacy = privacy::PrivacyPage::default(),
             _ => {}
         }

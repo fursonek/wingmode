@@ -4,6 +4,7 @@
 pub mod anthropic;
 pub mod catalog;
 mod lines;
+pub mod local;
 pub mod openai_compat;
 pub mod parse;
 pub mod prompt;

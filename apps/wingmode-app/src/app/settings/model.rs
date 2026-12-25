@@ -2,10 +2,11 @@
 
 use egui::{Align, Id, Key, Layout, Ui, vec2};
 use wingmode_config::{Settings, mask};
-use wingmode_core::{Price, Result};
+use wingmode_core::{Error, Price, Result};
+use wingmode_models::local::{self, Found};
 use wingmode_models::{AnyProvider, KeyFrom, PROVIDERS, Served, Setup, answering, catalog};
 
-use super::{section_card, switch_row, title};
+use super::{section_card, setting_row, switch_row, title};
 use crate::app::WingmodeApp;
 use crate::style::*;
 use crate::widgets::*;
@@ -21,6 +22,34 @@ pub struct ModelPage {
     asked: Option<String>,
     asking: Option<Pending<Result<Vec<Served>>>>,
     installed: Option<Result<Vec<Served>>>,
+    /// Other servers on this computer.
+    finding: Option<Pending<Result<Vec<Found>>>>,
+    others: Vec<Found>,
+}
+
+impl ModelPage {
+    /// Made-up servers for `--demo settings-local` and, with one in use, `settings-local-used`.
+    /// `address` is the one in the settings.
+    pub fn pretend(&mut self, address: &str) {
+        let model = |id: &str, sees| Served {
+            id: id.into(),
+            sees: Some(sees),
+            alias_of: None,
+        };
+        self.asked = Some(address.into());
+        if address.is_empty() {
+            self.installed = Some(Err(Error::Other(
+                "Nothing answers at http://localhost:11434/v1. Start Ollama (or your model server) and try again."
+                    .into(),
+            )));
+            self.others = vec![Found {
+                url: "http://127.0.0.1:8080/v1".into(),
+                models: vec![model("nemochonk-nano-95b-a7b-compact", true)],
+            }];
+        } else {
+            self.installed = Some(Ok(vec![model("hy4-flash-sq-64", false)]));
+        }
+    }
 }
 
 fn price(p: Option<Price>) -> String {
@@ -247,7 +276,28 @@ impl WingmodeApp {
             }
         });
         ui.add_space(4.0);
-        note(ui, "Ollama, LM Studio, llama-server or vLLM", false);
+        note(
+            ui,
+            "Ollama, LM Studio, Strata, PolyStrata, llama-server or vLLM",
+            false,
+        );
+        let mut take = None;
+        for (i, f) in self.page.model.others.iter().enumerate() {
+            ui.add_space(12.0);
+            let what = format!("{} · {}", f.url, f.offers());
+            setting_row(ui, "Another server is running", &what, |ui| {
+                if small_button(ui, "Use it", ButtonStyle::Secondary).clicked() {
+                    take = Some(i);
+                }
+            });
+        }
+        if let Some(i) = take {
+            let f = self.page.model.others.swap_remove(i);
+            let asked = self.settings.model().unwrap_or_default().to_string();
+            self.settings.set_model(answering(&f.models, &asked));
+            self.settings.local_url = f.url;
+            self.save_settings();
+        }
     }
 
     /// Finds out which models the local server has, once per address.
@@ -257,11 +307,23 @@ impl WingmodeApp {
             page.asking = None;
             page.installed = Some(done);
         }
+        if let Some(done) = page.finding.as_ref().and_then(Pending::take) {
+            page.finding = None;
+            page.others = done.unwrap_or_default();
+        }
         let typing = ui.memory(|m| m.focused().is_some());
         if page.asked.as_ref() != Some(&self.settings.local_url) && page.asking.is_none() && !typing
         {
             page.asked = Some(self.settings.local_url.clone());
             page.installed = None;
+            page.others.clear();
+            let known = self
+                .setup
+                .as_ref()
+                .map_or_else(|_| String::new(), |s| s.base_url.clone());
+            page.finding = Some(Pending::ask(ui.ctx(), move || async move {
+                Ok(local::find(&known).await)
+            }));
             let settings = self.settings.clone();
             page.asking = Some(Pending::ask(ui.ctx(), move || installed(settings)));
         }

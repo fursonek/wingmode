@@ -4,6 +4,7 @@ use std::process::ExitCode;
 
 use wingmode_config::Settings;
 use wingmode_core::Price;
+use wingmode_models::local::{self, Found};
 use wingmode_models::{AnyProvider, PROVIDERS, Served, Setup};
 
 use crate::term::{danger, ice, muted, volt};
@@ -66,6 +67,17 @@ pub fn run() -> anyhow::Result<ExitCode> {
         }
         Err(e) => println!("{}", muted(&format!("No local model server: {e}"))),
     }
+    for f in others(&local)? {
+        println!(
+            "{} {}",
+            ice(&format!("Also running at {}", f.url)),
+            muted(&format!(
+                "{} · to use it: wingmode config set local-url {}",
+                f.offers(),
+                f.url
+            ))
+        );
+    }
     println!(
         "\n{}",
         muted("Pick one:  wingmode config set provider gemini   wingmode config set model <id>")
@@ -80,6 +92,15 @@ pub fn run() -> anyhow::Result<ExitCode> {
         );
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// The other model servers on this computer.
+fn others(settings: &Settings) -> anyhow::Result<Vec<Found>> {
+    let known = Setup::new(settings)?.base_url;
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    Ok(rt.block_on(local::find(&known)))
 }
 
 fn settings_need_key(s: &Setup) -> bool {
