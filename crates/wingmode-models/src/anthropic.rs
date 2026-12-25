@@ -22,10 +22,12 @@ use wingmode_core::{
 };
 
 use crate::lines::{Lines, answer};
-use crate::openai_compat::timeout_from_env;
 
 /// The service's name in messages to the person.
 const NAME: &str = "Claude";
+
+/// How long a reply may take when nobody set it.
+pub const PATIENCE: Duration = Duration::from_secs(90);
 
 /// Thinking and its depth count against `max_tokens`, so never ask for less than this.
 const MIN_MAX_TOKENS: u32 = 4096;
@@ -45,14 +47,13 @@ pub struct ClaudeConfig {
 }
 
 impl ClaudeConfig {
-    /// `WINGMODE_TIMEOUT_SECS` changes how long a reply may take. Credentials come from the
-    /// SDK's own variables unless `api_key` is set.
+    /// Credentials come from the SDK's own variables unless `api_key` is set.
     pub fn new(model: impl Into<String>, effort: impl Into<String>) -> Self {
         Self {
             model: model.into(),
             effort: effort.into(),
             // Covers the whole streamed reply, not just the wait for its first byte.
-            timeout: timeout_from_env().unwrap_or(Duration::from_secs(90)),
+            timeout: PATIENCE,
             base_url: None,
             api_key: None,
         }
@@ -78,12 +79,15 @@ const FALLBACK_BETA: &str = "server-side-fallback-2026-07-01";
 
 /// What a failed call means for the person.
 fn call_error(model: &str, e: &CallError) -> Error {
+    if matches!(e, CallError::Timeout(_)) {
+        return ServiceError::slow(NAME, e.to_string()).into();
+    }
     let trouble = match e {
         CallError::Api(a) if a.error_code() == Some(&ErrorCode::EnforcedSpendLimitReached) => {
             Trouble::Credit
         }
         CallError::Api(a) => kind_of_trouble(a.kind()),
-        CallError::Timeout(_) | CallError::Connection(_) => Trouble::Unreachable,
+        CallError::Connection(_) => Trouble::Unreachable,
         // The credential could not be read or refreshed.
         CallError::Request(_) => Trouble::Key,
         _ => Trouble::Rejected,
@@ -93,9 +97,12 @@ fn call_error(model: &str, e: &CallError) -> Error {
 
 /// What a broken stream means.
 fn stream_error(model: &str, e: &StreamError) -> Error {
+    if matches!(e, StreamError::Timeout(_)) {
+        return ServiceError::slow(NAME, e.to_string()).into();
+    }
     let trouble = match e {
         StreamError::Event(e) => kind_of_trouble(e.kind()),
-        StreamError::Timeout(_) | StreamError::Connection(_) => Trouble::Unreachable,
+        StreamError::Connection(_) => Trouble::Unreachable,
         _ => Trouble::Rejected,
     };
     trouble_with(model, trouble, e.to_string())

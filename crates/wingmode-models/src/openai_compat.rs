@@ -38,13 +38,9 @@ pub struct OpenAiCompatConfig {
     pub timeout: Duration,
 }
 
-/// `WINGMODE_TIMEOUT_SECS`, for slow models.
-pub fn timeout_from_env() -> Option<Duration> {
-    std::env::var("WINGMODE_TIMEOUT_SECS")
-        .ok()
-        .and_then(|s| s.trim().parse::<u64>().ok())
-        .filter(|s| *s > 0)
-        .map(Duration::from_secs)
+/// The service is there, but did not answer in time.
+fn is_slow(e: &reqwest::Error) -> bool {
+    e.is_timeout() && !e.is_connect()
 }
 
 /// What to call a service known only by its address.
@@ -328,14 +324,20 @@ impl OpenAiCompat {
     fn network(&self, e: reqwest::Error) -> Error {
         // Without the address: a key can hide in one, and it says nothing to the person.
         let e = e.without_url();
+        let slow = is_slow(&e);
+        if slow && !self.local {
+            return ServiceError::slow(&self.cfg.name, chain(&e)).into();
+        }
         let trouble = ServiceError::new(&self.cfg.name, Trouble::Unreachable, chain(&e));
         if !self.local {
             return trouble.into();
         }
         let at = &self.cfg.base_url;
         trouble
-            .say(if e.is_timeout() {
-                format!("The model at {at} took too long to answer. Try a smaller model.")
+            .say(if slow {
+                format!(
+                    "The model at {at} took too long to answer. Try a smaller model, or give it more time in Settings, under Flight."
+                )
             } else {
                 let what = if is_ollama(at) {
                     "Ollama (or your model server)"
@@ -456,13 +458,21 @@ impl OpenAiCompat {
     }
 
     pub(crate) async fn list_models_within(&self, patience: Duration) -> Result<Vec<Served>> {
-        let resp = self
-            .models_request(patience)
-            .send()
-            .await
-            .map_err(|e| self.network(e))?;
+        let failed = |e: reqwest::Error| {
+            if !is_slow(&e) {
+                return self.network(e);
+            }
+            // More time for answers would not help here.
+            let at = &self.cfg.base_url;
+            ServiceError::new(&self.cfg.name, Trouble::Unreachable, chain(&e.without_url()))
+                .say(format!(
+                    "The server at {at} took too long to say which models it has. It may still be starting."
+                ))
+                .into()
+        };
+        let resp = self.models_request(patience).send().await.map_err(failed)?;
         let status = resp.status();
-        let text = resp.text().await.map_err(|e| self.network(e))?;
+        let text = resp.text().await.map_err(failed)?;
         if !status.is_success() {
             return Err(self.refusal(status.as_u16(), &text).into());
         }

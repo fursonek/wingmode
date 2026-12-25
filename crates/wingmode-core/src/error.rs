@@ -71,6 +71,13 @@ impl ServiceError {
         self
     }
 
+    /// The service is there, but its answer did not come in time.
+    pub fn slow(service: &str, detail: impl Into<String>) -> Self {
+        Self::new(service, Trouble::Unreachable, detail).say(format!(
+            "{service} took too long to answer. Try again, or give it more time in Settings, under Flight."
+        ))
+    }
+
     /// Asking again a moment later may work.
     pub fn is_transient(&self) -> bool {
         matches!(

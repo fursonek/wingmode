@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
@@ -22,6 +23,8 @@ pub struct Settings {
     pub effort: String,
     /// Refuse any model that is not on this computer or the home network.
     pub local_only: bool,
+    /// How many seconds to wait for the model's answer; 0 goes by the kind of service.
+    pub model_wait_secs: u32,
 
     /// `false`: plan one step and show it, touching nothing.
     pub live: bool,
@@ -65,6 +68,8 @@ pub struct Settings {
 
 /// The most steps a flight may be given.
 pub const MAX_STEPS: u32 = 100;
+/// The shortest and the longest wait for an answer that can be set, in seconds.
+pub const WAIT_SECS: std::ops::RangeInclusive<u32> = 5..=3600;
 pub const DEFAULT_SHORTCUT: &str = "ctrl+space";
 
 impl Default for Settings {
@@ -75,6 +80,7 @@ impl Default for Settings {
             local_url: String::new(),
             effort: "low".into(),
             local_only: false,
+            model_wait_secs: 0,
             live: false,
             max_steps: 40,
             sees: "auto".into(),
@@ -150,6 +156,11 @@ impl Settings {
         if !self.budget_usd.is_finite() || self.budget_usd < 0.0 {
             self.budget_usd = Self::default().budget_usd;
         }
+        if self.model_wait_secs > 0 {
+            self.model_wait_secs = self
+                .model_wait_secs
+                .clamp(*WAIT_SECS.start(), *WAIT_SECS.end());
+        }
         self.deny.retain(|d| !d.trim().is_empty());
         self.mcp_servers = std::mem::take(&mut self.mcp_servers)
             .into_iter()
@@ -200,6 +211,11 @@ impl Settings {
     pub fn budget(&self) -> Option<f64> {
         (self.budget_usd > 0.0).then_some(self.budget_usd)
     }
+
+    /// How long to wait for the model, if the person has set it.
+    pub fn model_wait(&self) -> Option<Duration> {
+        (self.model_wait_secs > 0).then(|| Duration::from_secs(self.model_wait_secs.into()))
+    }
 }
 
 #[cfg(test)]
@@ -238,6 +254,11 @@ mod tests {
         assert_eq!(s.deny, ["Signal"]);
         assert_eq!(s.shortcut, DEFAULT_SHORTCUT);
         assert_eq!(s.budget(), Some(1.0));
+        assert_eq!(s.model_wait(), None);
+        for (secs, waits) in [(1, 5), (300, 300), (999_999, 3600)] {
+            let s = Settings::parse(&format!(r#"{{"model_wait_secs":{secs}}}"#)).unwrap();
+            assert_eq!(s.model_wait(), Some(Duration::from_secs(waits)));
+        }
     }
 
     #[test]

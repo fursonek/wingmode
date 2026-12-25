@@ -389,3 +389,40 @@ fn content_parts_are_joined() {
     ] } }] });
     assert_eq!(reply_text(&v).as_deref(), Some("key enter"));
 }
+
+#[tokio::test]
+async fn a_slow_answer_is_not_a_missing_server() {
+    let server = MockServer::start().await;
+    let late = Duration::from_secs(3);
+    Mock::given(method("POST"))
+        .respond_with(done().set_delay(late))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(200).set_delay(late))
+        .mount(&server)
+        .await;
+    let mut p = OpenAiCompat::new(OpenAiCompatConfig {
+        timeout: Duration::from_millis(200),
+        ..provider(&server).cfg
+    })
+    .unwrap();
+    let req = PlanRequest {
+        system: "sys".into(),
+        user: "task".into(),
+        image_jpeg: None,
+        max_tokens: 200,
+    };
+
+    let e = p.plan(&req).await.unwrap_err();
+    assert_eq!(e.trouble(), Some(Trouble::Unreachable));
+    assert!(e.to_string().contains("Try a smaller model"), "{e}");
+    assert!(e.to_string().contains("more time"), "{e}");
+    let e = p.list_models_within(Duration::from_millis(200)).await;
+    let e = e.unwrap_err().to_string();
+    assert!(e.contains("which models it has"), "{e}");
+
+    p.local = false;
+    let e = p.plan(&req).await.unwrap_err().to_string();
+    assert!(e.starts_with("Test took too long to answer"), "{e}");
+}

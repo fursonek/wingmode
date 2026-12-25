@@ -4,7 +4,7 @@ use std::process::ExitCode;
 
 use anyhow::{Context, bail, ensure};
 use clap::Subcommand;
-use wingmode_config::settings::MAX_STEPS;
+use wingmode_config::settings::{MAX_STEPS, WAIT_SECS};
 use wingmode_config::{Secret, Settings, paths};
 use wingmode_models::Setup;
 
@@ -16,8 +16,8 @@ pub enum ConfigCmd {
     Show,
     /// Change one setting, e.g. `wingmode config set provider gemini`.
     Set {
-        /// provider, model, local-url, effort, local-only, max-steps, sees, reflex, ask-always,
-        /// budget, traces or animations
+        /// provider, model, local-url, effort, model-wait, local-only, max-steps, sees, reflex,
+        /// ask-always, budget, traces or animations
         name: String,
         value: String,
     },
@@ -73,6 +73,21 @@ fn set(s: &mut Settings, name: &str, value: &str) -> anyhow::Result<()> {
             s.local_url = value.into();
         }
         "effort" => s.effort = one_of(value, &["low", "medium", "high"])?,
+        "model-wait" => {
+            let secs: u32 = match value.to_ascii_lowercase().as_str() {
+                "auto" => 0,
+                v => v
+                    .parse()
+                    .context("model-wait is a whole number of seconds, or auto")?,
+            };
+            ensure!(
+                secs == 0 || WAIT_SECS.contains(&secs),
+                "model-wait goes from {} to {} seconds, or auto",
+                WAIT_SECS.start(),
+                WAIT_SECS.end()
+            );
+            s.model_wait_secs = secs;
+        }
         "local-only" => s.local_only = on_off(value)?,
         "max-steps" => {
             let n: u32 = value.parse().context("max-steps is a whole number")?;
@@ -99,7 +114,7 @@ fn set(s: &mut Settings, name: &str, value: &str) -> anyhow::Result<()> {
         "traces" => s.traces = on_off(value)?,
         "animations" => s.animations = one_of(value, &["system", "on", "off"])?,
         _ => bail!(
-            "no setting called `{name}`; there are provider, model, local-url, effort, local-only, max-steps, sees, reflex, ask-always, budget, traces and animations"
+            "no setting called `{name}`; there are provider, model, local-url, effort, model-wait, local-only, max-steps, sees, reflex, ask-always, budget, traces and animations"
         ),
     }
     Ok(())
@@ -125,6 +140,14 @@ fn show(s: &Settings) {
         Err(e) => row("model", s.model().unwrap_or("the default"), &e.to_string()),
     }
     row("effort", &s.effort, "how long it thinks");
+    match s.model_wait_secs {
+        0 => row("model-wait", "auto", "seconds to wait for an answer"),
+        n => row(
+            "model-wait",
+            &n.to_string(),
+            "seconds to wait for an answer",
+        ),
+    }
     row(
         "local-only",
         yes_no(s.local_only),
@@ -215,6 +238,10 @@ mod tests {
         set(&mut s, "ask-always", "on").unwrap();
         set(&mut s, "animations", "Off").unwrap();
         assert_eq!(s.animations, "off");
+        set(&mut s, "model-wait", "300").unwrap();
+        assert_eq!(s.model_wait_secs, 300);
+        set(&mut s, "model-wait", "Auto").unwrap();
+        assert_eq!(s.model_wait(), None);
         assert_eq!(
             (s.provider.as_str(), s.model()),
             ("gemini", Some("gemini-4-carbon"))
@@ -234,6 +261,8 @@ mod tests {
             ("budget", "nan"),
             ("sees", "everything"),
             ("reflex", "maybe"),
+            ("model-wait", "2"),
+            ("model-wait", "long"),
             ("animations", "sometimes"),
             ("local-url", "localhost:1234"),
             ("nope", "1"),

@@ -1,7 +1,8 @@
 //! Which model plans the flight: the saved settings, with the environment's overrides.
 //!
 //! `WINGMODE_PROVIDER` picks a provider by id, `WINGMODE_BASE_URL` any OpenAI-compatible
-//! address, `WINGMODE_MODEL` and `WINGMODE_EFFORT` the model and its effort. Keys come from
+//! address, `WINGMODE_MODEL` and `WINGMODE_EFFORT` the model and its effort,
+//! `WINGMODE_TIMEOUT_SECS` how long to wait for an answer. Keys come from
 //! `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` or `ant auth login` for Claude, from
 //! `WINGMODE_API_KEY` for the others, then from the credential store.
 
@@ -12,9 +13,9 @@ use wingmode_core::{
     Error, PlanReply, PlanRequest, Price, Provider, Result, ServiceError, Trouble,
 };
 
-use crate::anthropic::{Claude, ClaudeConfig, env_credential};
+use crate::anthropic::{self, Claude, ClaudeConfig, env_credential};
 use crate::catalog::{self, PROVIDERS, ProviderInfo};
-use crate::openai_compat::{OpenAiCompat, OpenAiCompatConfig, host_name, timeout_from_env};
+use crate::openai_compat::{OpenAiCompat, OpenAiCompatConfig, host_name};
 
 /// Where the key came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,6 +38,8 @@ pub struct Setup {
     pub base_url: String,
     pub model: String,
     pub effort: String,
+    /// How long to wait for an answer, if the person or the environment says so.
+    pub wait: Option<Duration>,
     pub key: Option<String>,
     pub key_from: KeyFrom,
     /// Refuse to leave this computer or the home network.
@@ -51,6 +54,7 @@ impl std::fmt::Debug for Setup {
             .field("base_url", &self.base_url)
             .field("model", &self.model)
             .field("effort", &self.effort)
+            .field("wait", &self.wait)
             .field("key_from", &self.key_from)
             .field("local_only", &self.local_only)
             .finish_non_exhaustive()
@@ -135,12 +139,18 @@ impl Setup {
                 None => (None, KeyFrom::Nowhere),
             },
         };
+        let wait = get("WINGMODE_TIMEOUT_SECS")
+            .and_then(|s| s.trim().parse().ok())
+            .filter(|s| *s > 0)
+            .map(Duration::from_secs)
+            .or_else(|| settings.model_wait());
         Ok(Self {
             provider: info,
             name: info.map_or_else(|| host_name(&base_url), |p| p.name.into()),
             base_url,
             model,
             effort: get("WINGMODE_EFFORT").unwrap_or(settings.effort),
+            wait,
             key,
             key_from,
             local_only: settings.local_only,
@@ -169,6 +179,18 @@ impl Setup {
         }
     }
 
+    /// How long to wait for an answer when nobody has set it.
+    pub fn usual_wait(&self) -> Duration {
+        if self.is_claude() {
+            anthropic::PATIENCE
+        } else if self.is_local() {
+            // The model may first have to be read from the disk.
+            Duration::from_secs(180)
+        } else {
+            Duration::from_secs(45)
+        }
+    }
+
     /// What the model charges, if Wingmode knows.
     pub fn price(&self) -> Option<Price> {
         catalog::price_of(&self.model)
@@ -187,9 +209,11 @@ impl Setup {
                 self.name
             )));
         }
+        let timeout = self.wait.unwrap_or_else(|| self.usual_wait());
         if self.is_claude() {
             let mut cfg = ClaudeConfig::new(self.model.clone(), self.effort.clone());
             cfg.api_key = self.key.clone();
+            cfg.timeout = timeout;
             return Ok(AnyProvider::Claude(Claude::new(cfg)?));
         }
         if !self.is_ready() {
@@ -205,8 +229,6 @@ impl Setup {
                 })
                 .into());
         }
-        // A model on one's own computer may first have to be read from the disk.
-        let patience = if self.is_local() { 180 } else { 45 };
         Ok(AnyProvider::OpenAiCompat(OpenAiCompat::new(
             OpenAiCompatConfig {
                 name: self.name.clone(),
@@ -214,7 +236,7 @@ impl Setup {
                 api_key: self.key.clone(),
                 model: self.model.clone(),
                 effort: self.effort.clone(),
-                timeout: timeout_from_env().unwrap_or(Duration::from_secs(patience)),
+                timeout,
             },
         )?))
     }
@@ -377,6 +399,21 @@ mod tests {
         // Claude's SDK reads its own variables; this one is for the others.
         let s = setup(&on("claude"), &[("WINGMODE_API_KEY", "k")]).unwrap();
         assert_eq!(s.key.as_deref(), Some("claude-key"));
+    }
+
+    #[test]
+    fn the_wait_is_set_or_goes_by_the_service() {
+        let secs = |s: &Setup| s.wait.unwrap_or_else(|| s.usual_wait()).as_secs();
+        for (provider, usual) in [("claude", 90), ("openai", 45), ("local", 180)] {
+            let mut settings = on(provider);
+            assert_eq!(secs(&setup(&settings, &[]).unwrap()), usual);
+            settings.model_wait_secs = 400;
+            assert_eq!(secs(&setup(&settings, &[]).unwrap()), 400);
+            for (env, waits) in [(" 7 ", 7), ("0", 400), ("soon", 400)] {
+                let s = setup(&settings, &[("WINGMODE_TIMEOUT_SECS", env)]).unwrap();
+                assert_eq!(secs(&s), waits);
+            }
+        }
     }
 
     #[test]
