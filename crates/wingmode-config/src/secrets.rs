@@ -9,16 +9,19 @@ pub enum Secret {
     OpenAi,
     Gemini,
     OpenRouter,
+    /// FreeLLMAPI unified OpenAI-compatible router.
+    FreeLlmApi,
     /// A local or self-hosted OpenAI-compatible server (Ollama, LM Studio, vLLM).
     Local,
 }
 
 impl Secret {
-    pub const ALL: [Secret; 5] = [
+    pub const ALL: [Secret; 6] = [
         Secret::Claude,
         Secret::OpenAi,
         Secret::Gemini,
         Secret::OpenRouter,
+        Secret::FreeLlmApi,
         Secret::Local,
     ];
 
@@ -28,6 +31,7 @@ impl Secret {
             "openai" | "openai-compat" => Some(Self::OpenAi),
             "gemini" | "google" => Some(Self::Gemini),
             "openrouter" => Some(Self::OpenRouter),
+            "freellmapi" | "free-llm-api" => Some(Self::FreeLlmApi),
             "local" | "ollama" => Some(Self::Local),
             _ => None,
         }
@@ -39,6 +43,7 @@ impl Secret {
             Self::OpenAi => "openai",
             Self::Gemini => "gemini",
             Self::OpenRouter => "openrouter",
+            Self::FreeLlmApi => "freellmapi",
             Self::Local => "local",
         }
     }

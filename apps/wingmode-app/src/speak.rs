@@ -2,15 +2,16 @@
 //!
 //! With the natural voice downloaded (Supertonic 3, English and Polish in one model) the text is
 //! made into speech a sentence at a time: the first sentence plays while the next is made.
-//! Without it, the Windows speech voices (SAPI) read it, and only when one is installed for the
-//! text's language: an English voice reading Polish helps nobody.
+//! Bengali uses its own optional voice pack (no Windows Bangla voice needed). Without the natural
+//! voice, English and Polish use Windows speech voices (SAPI) when installed for that language.
 
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use wingmode_voice::model::{self, VOICE};
+use wingmode_voice::indic_tts::IndicBanglaVoice;
+use wingmode_voice::model::{self, BANGLA_VOICE, VOICE};
 use wingmode_voice::play::Player;
 use wingmode_voice::tts::{self, Style, Voice};
 
@@ -27,6 +28,10 @@ enum Cmd {
     Say(String, i32),
     /// Load the natural voice now, so the first sentence comes quickly.
     Warm,
+    /// Load the Bengali voice now after it is downloaded.
+    WarmBangla,
+    /// Drop the Bengali voice so its folder can be removed.
+    ForgetBangla(Sender<()>),
     Stop,
 }
 
@@ -56,10 +61,19 @@ impl Timeline {
     }
 }
 
+/// Real voices inside `indic-tiny-tts-bengali` (`bn_F` female, `bn_M` male).
+pub const BANGLA_VOICE_NAMES: &[&str] = &["Female", "Male"];
+
+pub fn bangla_voice_index(style: i32) -> i32 {
+    style.clamp(0, BANGLA_VOICE_NAMES.len().saturating_sub(1) as i32)
+}
+
 /// Handle to the speech thread. Cheap to ask; it never blocks the UI.
 pub struct Speech {
     tx: Option<Sender<Cmd>>,
     speaking: Arc<AtomicBool>,
+    speaking_bangla: Arc<AtomicBool>,
+    bangla_voice_idx: Arc<AtomicU32>,
     /// Words of the current text already reached (`u32::MAX` while unknown), Windows voice.
     word: Arc<AtomicU32>,
     timeline: Arc<Mutex<Timeline>>,
@@ -75,10 +89,14 @@ impl Speech {
     pub fn start() -> Self {
         let (tx, rx) = mpsc::channel();
         let speaking = Arc::new(AtomicBool::new(false));
+        let speaking_bangla = Arc::new(AtomicBool::new(false));
+        let bangla_voice_idx = Arc::new(AtomicU32::new(0));
         let word = Arc::new(AtomicU32::new(u32::MAX));
         let timeline = Arc::new(Mutex::new(Timeline::default()));
         let shared = Shared {
             speaking: speaking.clone(),
+            speaking_bangla: speaking_bangla.clone(),
+            bangla_voice_idx: bangla_voice_idx.clone(),
             word: word.clone(),
             timeline: timeline.clone(),
         };
@@ -89,6 +107,8 @@ impl Speech {
         Self {
             tx: ok.then_some(tx),
             speaking,
+            speaking_bangla,
+            bangla_voice_idx,
             word,
             timeline,
         }
@@ -101,7 +121,9 @@ impl Speech {
             return;
         }
         if let Some(tx) = &self.tx {
+            let is_bn = language(text) == "2117";
             self.speaking.store(true, Ordering::SeqCst);
+            self.speaking_bangla.store(is_bn, Ordering::SeqCst);
             self.word.store(0, Ordering::SeqCst);
             let _ = tx.send(Cmd::Say(text.to_string(), speaker));
         }
@@ -114,15 +136,43 @@ impl Speech {
         }
     }
 
+    /// Selects the Bengali voice (`0` = female, `1` = male).
+    pub fn set_bangla_style(&self, style: i32) {
+        self.bangla_voice_idx
+            .store(bangla_voice_index(style) as u32, Ordering::Relaxed);
+    }
+
+    /// Load the Bengali voice in the background after download.
+    pub fn warm_bangla(&self) {
+        if let Some(tx) = &self.tx {
+            let _ = tx.send(Cmd::WarmBangla);
+        }
+    }
+
+    /// Drop the loaded Bengali voice before removing its files.
+    pub fn forget_bangla(&self) {
+        if let Some(tx) = &self.tx {
+            let (done_tx, done_rx) = mpsc::channel();
+            if tx.send(Cmd::ForgetBangla(done_tx)).is_ok() {
+                let _ = done_rx.recv_timeout(Duration::from_secs(2));
+            }
+        }
+    }
+
     pub fn stop(&self) {
         if let Some(tx) = &self.tx {
             let _ = tx.send(Cmd::Stop);
         }
         self.speaking.store(false, Ordering::SeqCst);
+        self.speaking_bangla.store(false, Ordering::SeqCst);
     }
 
     pub fn speaking(&self) -> bool {
         self.speaking.load(Ordering::SeqCst)
+    }
+
+    pub fn speaking_bangla(&self) -> bool {
+        self.speaking() && self.speaking_bangla.load(Ordering::SeqCst)
     }
 
     /// Words spoken so far, while speaking.
@@ -145,17 +195,23 @@ impl Speech {
 
 struct Shared {
     speaking: Arc<AtomicBool>,
+    speaking_bangla: Arc<AtomicBool>,
+    bangla_voice_idx: Arc<AtomicU32>,
     word: Arc<AtomicU32>,
     timeline: Arc<Mutex<Timeline>>,
 }
 
-/// Polish or English, from the text itself. Other languages fall back to English.
+/// Polish, English or Bangla, from the text itself. Other languages fall back to English.
 fn language(text: &str) -> &'static str {
     const PL_LETTERS: &str = "ąćęłńóśźżĄĆĘŁŃÓŚŹŻ";
     const PL_WORDS: [&str; 14] = [
         "jest", "się", "nie", "na", "do", "że", "to", "plik", "gotowe", "zapisz", "zapisać", "czy",
         "już", "jak",
     ];
+    // Bengali script (U+0980-U+09FF): handled by BanglaVoice, not Windows SAPI.
+    if text.chars().any(|c| ('\u{0980}'..='\u{09FF}').contains(&c)) {
+        return "2117";
+    }
     let polish = text.chars().any(|c| PL_LETTERS.contains(c))
         || text
             .split(|c: char| !c.is_alphanumeric())
@@ -313,6 +369,32 @@ fn natural(slot: &mut Option<Voice>, failed: &mut bool) -> bool {
     }
 }
 
+/// The Bengali voice, loaded on first use. `false` when it is not downloaded (or broke).
+fn bangla(slot: &mut Option<IndicBanglaVoice>, failed: &mut bool) -> bool {
+    if slot.is_some() {
+        return true;
+    }
+    if *failed {
+        return false;
+    }
+    let Some(dir) = model::pack_installed(&BANGLA_VOICE) else {
+        return false;
+    };
+    let t0 = Instant::now();
+    match IndicBanglaVoice::load(&dir) {
+        Ok(v) => {
+            tracing::info!("speech: Bengali voice loaded in {:?}", t0.elapsed());
+            *slot = Some(v);
+            true
+        }
+        Err(e) => {
+            tracing::warn!("speech: {e}");
+            *failed = true;
+            false
+        }
+    }
+}
+
 /// Says `text` a sentence at a time. Returns a command that arrived meanwhile and cut it off.
 fn say_natural(
     voice: &Voice,
@@ -321,45 +403,168 @@ fn say_natural(
     rx: &Receiver<Cmd>,
     shared: &Shared,
 ) -> Option<Cmd> {
-    let player = match Player::start() {
-        Ok(p) => p,
-        Err(e) => {
-            tracing::warn!("speech: {e}");
-            shared.speaking.store(false, Ordering::SeqCst);
-            return None;
-        }
-    };
     let lang = if language(text) == "415" { "pl" } else { "en" };
     let style = Style {
         speaker: speaker.clamp(0, (voice.speakers() - 1).max(0)),
         ..Style::default()
+    };
+    shared.speaking_bangla.store(false, Ordering::SeqCst);
+    say_sentences(text, rx, shared, |sentence| {
+        voice.say(sentence, lang, style)
+    })
+}
+
+/// Drops redundant parenthetical English repeats right after Bengali text (e.g.
+/// `অ্যান্টিগ্রাভিটি (Antigravity)` -> `অ্যান্টিগ্রাভিটি`) and strips wrapping quotes that
+/// cause TTS pauses (keeping apostrophes inside English contractions).
+fn clean_for_bangla_speech(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let chars: Vec<char> = text.chars().collect();
+    let mut i = 0;
+    let is_bn = |c: char| ('\u{0980}'..='\u{09FF}').contains(&c);
+    while i < chars.len() {
+        let c = chars[i];
+        if c == '(' {
+            let prev_bn = out
+                .chars()
+                .rev()
+                .find(|ch| !ch.is_whitespace())
+                .is_some_and(is_bn);
+            if prev_bn && let Some(rel) = chars[i + 1..].iter().position(|&ch| ch == ')') {
+                let inner: String = chars[i + 1..i + 1 + rel].iter().collect();
+                let words = inner.split_whitespace().count();
+                let latin_only = !inner.trim().is_empty()
+                    && inner.chars().all(|ch| {
+                        ch.is_ascii_alphabetic()
+                            || ch.is_whitespace()
+                            || matches!(ch, '-' | '.' | '\'')
+                    });
+                if latin_only && words <= 4 {
+                    i += rel + 2;
+                    continue;
+                }
+            }
+        }
+        let contraction = c == '\''
+            && i > 0
+            && chars[i - 1].is_ascii_alphabetic()
+            && chars.get(i + 1).is_some_and(char::is_ascii_alphabetic);
+        if matches!(c, '\'' | '"' | '‘' | '’' | '“' | '”') && !contraction {
+            if !out.ends_with(' ') && !out.is_empty() {
+                out.push(' ');
+            }
+        } else {
+            out.push(c);
+        }
+        i += 1;
+    }
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn say_bangla(
+    voice: &IndicBanglaVoice,
+    text: &str,
+    rx: &Receiver<Cmd>,
+    shared: &Shared,
+) -> Option<Cmd> {
+    shared.speaking_bangla.store(true, Ordering::SeqCst);
+    let bn_idx = shared.bangla_voice_idx.load(Ordering::Relaxed) as i32;
+    let cleaned = clean_for_bangla_speech(text);
+    let parts: Vec<(bool, String)> = tts::sentences(&cleaned)
+        .into_iter()
+        .map(|s| (true, s))
+        .collect();
+    if parts.is_empty() {
+        shared.speaking.store(false, Ordering::SeqCst);
+        shared.speaking_bangla.store(false, Ordering::SeqCst);
+        return None;
+    }
+    // Single studio Bengali voice handles both Bengali and transliterated English words with
+    // no speaker, pitch, or loudness jumps.
+    say_parts(&parts, rx, shared, |_, piece| voice.say(piece, bn_idx, 1.0))
+}
+
+fn say_sentences(
+    text: &str,
+    rx: &Receiver<Cmd>,
+    shared: &Shared,
+    mut make: impl FnMut(&str) -> tts::Speech,
+) -> Option<Cmd> {
+    let parts: Vec<(bool, String)> = tts::sentences(text)
+        .into_iter()
+        .map(|s| (false, s))
+        .collect();
+    say_parts(&parts, rx, shared, |_, piece| make(piece))
+}
+
+enum PlayEnd {
+    Done,
+    Stopped,
+    Next(Cmd),
+}
+
+fn say_parts(
+    parts: &[(bool, String)],
+    rx: &Receiver<Cmd>,
+    shared: &Shared,
+    make: impl FnMut(bool, &str) -> tts::Speech,
+) -> Option<Cmd> {
+    match say_parts_inner(parts, rx, shared, false, make) {
+        PlayEnd::Next(cmd) => Some(cmd),
+        PlayEnd::Done | PlayEnd::Stopped => None,
+    }
+}
+
+fn say_parts_inner(
+    parts: &[(bool, String)],
+    rx: &Receiver<Cmd>,
+    shared: &Shared,
+    keep_flags: bool,
+    mut make: impl FnMut(bool, &str) -> tts::Speech,
+) -> PlayEnd {
+    let player = match Player::start() {
+        Ok(p) => p,
+        Err(e) => {
+            tracing::warn!("speech: {e}");
+            if !keep_flags {
+                shared.speaking.store(false, Ordering::SeqCst);
+            }
+            return PlayEnd::Done;
+        }
     };
     shared.speaking.store(true, Ordering::SeqCst);
     *shared.timeline.lock().unwrap_or_else(|p| p.into_inner()) = Timeline {
         played: Some(player.counter()),
         segs: Vec::new(),
     };
-    let end = |cut: Option<Cmd>| {
+    let end = |outcome: PlayEnd| {
         player.clear();
         *shared.timeline.lock().unwrap_or_else(|p| p.into_inner()) = Timeline::default();
-        // A new sentence to say keeps the flag up (no gap a listener could slip into).
-        if !matches!(cut, Some(Cmd::Say(..))) {
+        let clear = match &outcome {
+            PlayEnd::Stopped => true,
+            PlayEnd::Next(Cmd::Say(..)) => false,
+            PlayEnd::Next(_) => true,
+            PlayEnd::Done => !keep_flags,
+        };
+        // A new sentence or a following chunk keeps the flags up (no gap a listener could slip into).
+        if clear {
             shared.speaking.store(false, Ordering::SeqCst);
+            shared.speaking_bangla.store(false, Ordering::SeqCst);
             shared.word.store(u32::MAX, Ordering::SeqCst);
         }
-        cut
+        outcome
     };
     let mut queued = 0u64;
     let mut base = 0usize;
-    for sentence in tts::sentences(text) {
+    for (is_bn, sentence) in parts {
         match rx.try_recv() {
-            Ok(Cmd::Warm) | Err(TryRecvError::Empty) => {}
-            Ok(Cmd::Stop) | Err(TryRecvError::Disconnected) => return end(None),
-            Ok(cmd) => return end(Some(cmd)),
+            Ok(Cmd::Warm | Cmd::WarmBangla) | Err(TryRecvError::Empty) => {}
+            Ok(Cmd::Stop) | Err(TryRecvError::Disconnected) => return end(PlayEnd::Stopped),
+            Ok(cmd) => return end(PlayEnd::Next(cmd)),
         }
-        let s = voice.say(&sentence, lang, style);
+        let s = make(*is_bn, sentence);
         let frames = player.push(&s.samples, s.rate);
-        let ends = word_ends(&sentence);
+        let ends = word_ends(sentence);
         let words = ends.len();
         shared
             .timeline
@@ -379,9 +584,9 @@ fn say_natural(
     let mut idle_since: Option<Instant> = None;
     while player.played() < queued {
         match rx.recv_timeout(Duration::from_millis(30)) {
-            Ok(Cmd::Warm) | Err(RecvTimeoutError::Timeout) => {}
-            Ok(Cmd::Stop) | Err(RecvTimeoutError::Disconnected) => return end(None),
-            Ok(cmd) => return end(Some(cmd)),
+            Ok(Cmd::Warm | Cmd::WarmBangla) | Err(RecvTimeoutError::Timeout) => {}
+            Ok(Cmd::Stop) | Err(RecvTimeoutError::Disconnected) => return end(PlayEnd::Stopped),
+            Ok(cmd) => return end(PlayEnd::Next(cmd)),
         }
         // The device stopped taking audio (unplugged): do not wait forever.
         if player.pending() == 0 {
@@ -393,7 +598,7 @@ fn say_natural(
     }
     // The last frames are in the device buffer: give them a moment.
     std::thread::sleep(Duration::from_millis(120));
-    end(None)
+    end(PlayEnd::Done)
 }
 
 /// Where each word of `sentence` ends, as a fraction of it (by letters, plus a beat between).
@@ -419,6 +624,8 @@ fn run(rx: Receiver<Cmd>, shared: Shared) {
     let mut sapi: Option<Sapi> = None;
     let mut natural_voice: Option<Voice> = None;
     let mut natural_failed = false;
+    let mut bangla_voice: Option<IndicBanglaVoice> = None;
+    let mut bangla_failed = false;
     let mut pending: Option<Cmd> = None;
     loop {
         let cmd = match pending.take() {
@@ -429,10 +636,32 @@ fn run(rx: Receiver<Cmd>, shared: Shared) {
             Ok(Cmd::Warm) => {
                 natural(&mut natural_voice, &mut natural_failed);
             }
+            Ok(Cmd::WarmBangla) => {
+                bangla_failed = false;
+                bangla(&mut bangla_voice, &mut bangla_failed);
+            }
+            Ok(Cmd::ForgetBangla(done)) => {
+                bangla_voice = None;
+                bangla_failed = false;
+                let _ = done.send(());
+            }
             Ok(Cmd::Say(text, speaker)) => {
                 if let Some(s) = &mut sapi {
                     s.stop();
                 }
+                if language(&text) == "2117" {
+                    if bangla(&mut bangla_voice, &mut bangla_failed)
+                        && let Some(v) = &bangla_voice
+                    {
+                        pending = say_bangla(v, &text, &rx, &shared);
+                    } else {
+                        tracing::warn!("speech: Bengali voice is not downloaded");
+                        shared.speaking.store(false, Ordering::SeqCst);
+                        shared.speaking_bangla.store(false, Ordering::SeqCst);
+                    }
+                    continue;
+                }
+                shared.speaking_bangla.store(false, Ordering::SeqCst);
                 if natural(&mut natural_voice, &mut natural_failed)
                     && let Some(v) = &natural_voice
                 {
@@ -452,6 +681,7 @@ fn run(rx: Receiver<Cmd>, shared: Shared) {
                     s.stop();
                 }
                 shared.speaking.store(false, Ordering::SeqCst);
+                shared.speaking_bangla.store(false, Ordering::SeqCst);
                 shared.word.store(u32::MAX, Ordering::SeqCst);
             }
             Err(RecvTimeoutError::Timeout) => {}
@@ -477,6 +707,36 @@ mod tests {
         assert_eq!(language("Zapisałem listę na pulpicie."), "415");
         assert_eq!(language("Your list is on the Desktop."), "409");
         assert_eq!(language("to jest gotowe"), "415");
+    }
+
+    #[test]
+    fn bangla_is_recognised() {
+        assert_eq!(language("ফাইলটি ডেস্কটপে সংরক্ষণ করা হয়েছে।"), "2117");
+        assert_eq!(language("Done."), "409");
+    }
+
+    #[test]
+    fn bangla_voice_index_clamps() {
+        assert_eq!(bangla_voice_index(-3), 0);
+        assert_eq!(bangla_voice_index(0), 0);
+        assert_eq!(bangla_voice_index(1), 1);
+        assert_eq!(bangla_voice_index(2), 1);
+        assert_eq!(bangla_voice_index(9), 1);
+    }
+
+    #[test]
+    fn clean_for_bangla_speech_strips_gloss_and_quotes() {
+        let cleaned = clean_for_bangla_speech(
+            "অ্যান্টিগ্রাভিটি (Antigravity) বর্তমানে 'Adding Bangla Voice To Wingmode' প্রজেক্টে কাজ করছে।",
+        );
+        assert_eq!(
+            cleaned,
+            "অ্যান্টিগ্রাভিটি বর্তমানে Adding Bangla Voice To Wingmode প্রজেক্টে কাজ করছে।"
+        );
+        assert_eq!(
+            clean_for_bangla_speech("এটা don't worry কাজ করবে"),
+            "এটা don't worry কাজ করবে"
+        );
     }
 
     #[test]

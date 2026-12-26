@@ -569,8 +569,8 @@ fn draw_groups(
             y0,
         };
         groups::draw(&mut pen, view, g);
-        // Half-faded controls cannot be pressed yet.
-        if a <= 0.6 {
+        // Nearly-faded controls cannot be pressed yet.
+        if a <= 0.3 {
             hits.truncate(before);
         }
     }

@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use wingmode_overlay::Tone;
 use wingmode_voice::endpoint::State;
-use wingmode_voice::{Parakeet, Recorder, Transcript, model};
+use wingmode_voice::{Engine, Recorder, Transcript, model};
 
 use super::WingmodeApp;
 use super::settings::Tab;
@@ -58,7 +58,7 @@ pub(super) enum Purpose {
 
 #[derive(Default)]
 pub(super) struct Voice {
-    engine: Arc<OnceLock<Result<Parakeet, String>>>,
+    engine: Arc<OnceLock<Result<Engine, String>>>,
     loading: bool,
     rec: Option<Recorder>,
     /// Pretend to listen (`--demo voice`).
@@ -69,10 +69,19 @@ pub(super) struct Voice {
     work: Option<Slot<Transcript>>,
     /// Fly the words as soon as they are written down (the person stopped talking).
     send_after: bool,
-    install: Option<Install>,
+    /// The European 25 (Parakeet) model being downloaded.
+    parakeet_install: Option<Install>,
+    parakeet_error: Option<String>,
+    /// The Bangla (IndicConformer) model being downloaded.
+    bangla_install: Option<Install>,
+    bangla_error: Option<String>,
     /// The natural voice (Supertonic 3) being downloaded.
     speech_install: Option<Install>,
     speech_error: Option<String>,
+    /// The Bengali voice being downloaded.
+    bangla_speech_install: Option<Install>,
+    bangla_speech_error: Option<String>,
+    /// Runtime microphone or recognition error.
     error: Option<String>,
     pub purpose: Purpose,
     /// The talk press (key or mark) is down since this time: push to talk once it is long.
@@ -113,7 +122,7 @@ impl Voice {
 
 /// "Stop", "nie", "anuluj": the words that stop a flight or skip a hold.
 pub(super) fn says_no(text: &str) -> bool {
-    const NO: [&str; 14] = [
+    const NO: [&str; 20] = [
         "no",
         "nope",
         "stop",
@@ -128,6 +137,13 @@ pub(super) fn says_no(text: &str) -> bool {
         "anuluj",
         "pomiń",
         "pomin",
+        // Bengali: "no", "stop", "stop (formal)", "cancel", "skip".
+        "না",
+        "থামো",
+        "থামুন",
+        "বাতিল",
+        "বাদ",
+        "স্কিপ",
     ];
     words(text).any(|w| NO.contains(&w.as_str()))
 }
@@ -149,7 +165,7 @@ pub(super) fn says_yes(text: &str) -> bool {
 }
 
 fn words(text: &str) -> impl Iterator<Item = String> + '_ {
-    text.split(|c: char| !(c.is_alphanumeric() || c == '\''))
+    text.split(|c: char| !(c.is_alphanumeric() || matches!(c, '\'' | '\u{09BC}' | '\u{09CD}')))
         .filter(|w| !w.is_empty())
         .map(|w| w.to_lowercase())
 }
@@ -157,6 +173,7 @@ fn words(text: &str) -> impl Iterator<Item = String> + '_ {
 impl WingmodeApp {
     /// The microphone button, or Enter while listening: start, or stop and write it down.
     pub(super) fn toggle_voice(&mut self, ctx: &egui::Context) {
+        self.speech.stop();
         if self.voice.transcribing() {
             return;
         }
@@ -224,15 +241,26 @@ impl WingmodeApp {
     /// instead) or the microphone failed (Settings say why).
     pub(super) fn begin_listening(&mut self, ctx: &egui::Context, purpose: Purpose) -> bool {
         let now = ctx.input(|i| i.time);
-        let Some(dir) = model::installed() else {
+        let pack = self.selected_stt_pack();
+        let Some(dir) = model::pack_installed(pack) else {
             if purpose == Purpose::Task {
-                let words = if self.voice.install.is_some() {
+                let downloading = if pack.name == model::BANGLA_STT.name {
+                    self.voice.bangla_install.is_some()
+                } else {
+                    self.voice.parakeet_install.is_some()
+                };
+                let words = if downloading {
                     "Type it: voice is still downloading"
                 } else {
                     "Type it, or get voice in Settings"
                 };
                 self.notify(Tone::Amber, words, now + 5.0);
-                self.open_typing();
+                // The typing placeholder hides notices when text is already typed.
+                if self.task.trim().is_empty() {
+                    self.open_typing();
+                } else {
+                    self.open_page(Tab::Voice, now);
+                }
             }
             return false;
         };
@@ -246,8 +274,9 @@ impl WingmodeApp {
             // Load the model while the person speaks; it takes a second or two.
             self.voice.loading = true;
             let engine = self.voice.engine.clone();
+            let voice_model = self.settings.voice_model.clone();
             std::thread::spawn(move || {
-                let _ = engine.set(Parakeet::load(&dir).map_err(|e| e.to_string()));
+                let _ = engine.set(Engine::load(&dir, &voice_model).map_err(|e| e.to_string()));
             });
         }
         match Recorder::start() {
@@ -273,11 +302,14 @@ impl WingmodeApp {
         }
     }
 
-    /// Throw the recording away (Esc).
+    /// Throw the recording (or in-flight transcription) away (Esc).
     pub(super) fn cancel_listening(&mut self) {
         self.voice.rec = None;
+        self.voice.work = None;
         self.voice.press = None;
         self.voice.partial_work = None;
+        self.voice.partial.clear();
+        self.voice.send_after = false;
         self.voice.demo_listening = false;
     }
 
@@ -293,13 +325,14 @@ impl WingmodeApp {
         let slot: Slot<Transcript> = Arc::default();
         self.voice.work = Some(slot.clone());
         let engine = self.voice.engine.clone();
+        let prefer_bangla = self.settings.prefer_bangla;
         let ctx = ctx.clone();
         std::thread::spawn(move || {
             let mut waited = Duration::ZERO;
             let result = loop {
                 if let Some(e) = engine.get() {
                     break match e {
-                        Ok(p) => Ok(p.transcribe(audio.rate, &audio.samples)),
+                        Ok(p) => Ok(p.transcribe_with(audio.rate, &audio.samples, prefer_bangla)),
                         Err(e) => Err(e.clone()),
                     };
                 }
@@ -352,10 +385,11 @@ impl WingmodeApp {
                 let slot: Slot<Transcript> = Arc::default();
                 self.voice.partial_work = Some(slot.clone());
                 let engine = self.voice.engine.clone();
+                let prefer_bangla = self.settings.prefer_bangla;
                 let ctx = ctx.clone();
                 std::thread::spawn(move || {
                     if let Some(Ok(p)) = engine.get() {
-                        let t = p.transcribe(audio.rate, &audio.samples);
+                        let t = p.transcribe_with(audio.rate, &audio.samples, prefer_bangla);
                         *slot.lock().unwrap_or_else(|p| p.into_inner()) = Some(Ok(t));
                         ctx.request_repaint();
                     }
@@ -419,17 +453,32 @@ impl WingmodeApp {
 
         let installed = self
             .voice
-            .install
+            .parakeet_install
             .as_ref()
             .and_then(|i| i.result.lock().ok().and_then(|mut g| g.take()));
         if let Some(result) = installed {
-            self.voice.install = None;
+            self.voice.parakeet_install = None;
             match result {
                 Ok(_) => {
                     let words = format!("Voice is ready: press {}", self.shortcut.label());
                     self.notify(Tone::Ice, words, now + 6.0);
                 }
-                Err(e) => self.voice.error = Some(e),
+                Err(e) => self.voice.parakeet_error = Some(e),
+            }
+        }
+        let installed = self
+            .voice
+            .bangla_install
+            .as_ref()
+            .and_then(|i| i.result.lock().ok().and_then(|mut g| g.take()));
+        if let Some(result) = installed {
+            self.voice.bangla_install = None;
+            match result {
+                Ok(_) => {
+                    let words = format!("Voice is ready: press {}", self.shortcut.label());
+                    self.notify(Tone::Ice, words, now + 6.0);
+                }
+                Err(e) => self.voice.bangla_error = Some(e),
             }
         }
         let installed = self
@@ -444,7 +493,23 @@ impl WingmodeApp {
                 Err(e) => self.voice.speech_error = Some(e),
             }
         }
-        if self.voice.install.is_some() || self.voice.speech_install.is_some() {
+        let installed = self
+            .voice
+            .bangla_speech_install
+            .as_ref()
+            .and_then(|i| i.result.lock().ok().and_then(|mut g| g.take()));
+        if let Some(result) = installed {
+            self.voice.bangla_speech_install = None;
+            match result {
+                Ok(_) => self.speech.warm_bangla(),
+                Err(e) => self.voice.bangla_speech_error = Some(e),
+            }
+        }
+        if self.voice.parakeet_install.is_some()
+            || self.voice.bangla_install.is_some()
+            || self.voice.speech_install.is_some()
+            || self.voice.bangla_speech_install.is_some()
+        {
             ctx.request_repaint_after(Duration::from_millis(100));
         }
     }
@@ -511,6 +576,10 @@ mod tests {
         assert!(says_no("no thanks"));
         assert!(!says_no("Notepad is open"));
         assert!(!says_no("nieważne co, zapisz"));
+        assert!(says_no("থামো"));
+        assert!(says_no("না, বাতিল"));
+        assert!(says_no("স্কিপ"));
+        assert!(!says_no("ফাইলটি খোলো"));
     }
 
     #[test]

@@ -33,16 +33,39 @@ pub struct Face {
     track: f32,
 }
 
-/// One character, set.
+/// One glyph, positioned for drawing.
 struct Set {
-    ch: char,
+    byte_start: usize,
+    byte_end: usize,
     font: &'static FontRef<'static>,
     /// `ab_glyph` scales by the font's full height; two fonts at one size need two scales.
     scale: PxScale,
     id: GlyphId,
-    /// From the start of the line.
+    /// Pen position from the start of the line (monotonic).
+    pen_x: f32,
+    /// Glyph draw offset from the start of the line and baseline.
     x: f32,
+    y: f32,
     advance: f32,
+}
+
+fn needs_shaping(c: char) -> bool {
+    matches!(
+        c,
+        '\u{0600}'..='\u{06FF}'
+            | '\u{0900}'..='\u{0DFF}'
+            | '\u{0E00}'..='\u{0EFF}'
+            | '\u{1000}'..='\u{109F}'
+            | '\u{1780}'..='\u{17FF}'
+    )
+}
+
+fn cluster_end(run: &str, start: usize, sorted_starts: &[usize]) -> usize {
+    sorted_starts
+        .iter()
+        .copied()
+        .find(|&s| s > start)
+        .unwrap_or(run.len())
 }
 
 impl Face {
@@ -65,7 +88,16 @@ impl Face {
         }
     }
 
-    fn find(&self, c: char, px: f32) -> (&'static FontRef<'static>, PxScale, GlyphId) {
+    fn find(
+        &self,
+        c: char,
+        px: f32,
+    ) -> (
+        &'static FontRef<'static>,
+        Option<&'static system_fonts::SystemFont>,
+        PxScale,
+        GlyphId,
+    ) {
         let own = &self.brand.font;
         let id = own.glyph_id(c);
         if id.0 == 0
@@ -73,41 +105,127 @@ impl Face {
         {
             let em = |f: &FontRef| f.height_unscaled() / f.units_per_em().unwrap_or(1000.0);
             let scale = PxScale::from(px / em(own) * em(&other.font));
-            return (&other.font, scale, other.font.glyph_id(c));
+            return (&other.font, Some(other), scale, other.font.glyph_id(c));
         }
-        (own, PxScale::from(px), id)
+        (own, None, PxScale::from(px), id)
     }
 
-    /// `s` set in one line, `zoom` times as large.
-    fn set(&self, s: &str, zoom: f32) -> impl Iterator<Item = Set> {
-        let mut x = 0.0;
-        let mut before: Option<(&'static FontRef<'static>, GlyphId)> = None;
-        s.chars().map(move |ch| {
-            let (font, scale, id) = self.find(ch, self.px * zoom);
-            let scaled = font.as_scaled(scale);
-            if let Some((f, p)) = before
-                && std::ptr::eq(f, font)
-            {
-                x += scaled.kern(p, id);
+    /// `s` set in one line, `zoom` times as large, shaping complex scripts with `harfrust`.
+    fn set(&self, s: &str, zoom: f32) -> (Vec<Set>, f32) {
+        let px = self.px * zoom;
+        let track = self.track * zoom;
+        if !s.chars().any(needs_shaping) {
+            let mut x = 0.0;
+            let mut before: Option<(&'static FontRef<'static>, GlyphId)> = None;
+            let mut out = Vec::new();
+            for (byte_start, ch) in s.char_indices() {
+                let (font, _, scale, id) = self.find(ch, px);
+                let scaled = font.as_scaled(scale);
+                if let Some((f, p)) = before
+                    && std::ptr::eq(f, font)
+                {
+                    x += scaled.kern(p, id);
+                }
+                before = Some((font, id));
+                let advance = scaled.h_advance(id) + track;
+                out.push(Set {
+                    byte_start,
+                    byte_end: byte_start + ch.len_utf8(),
+                    font,
+                    scale,
+                    id,
+                    pen_x: x,
+                    x,
+                    y: 0.0,
+                    advance,
+                });
+                x += advance;
             }
-            before = Some((font, id));
-            let advance = scaled.h_advance(id) + self.track * zoom;
-            let set = Set {
-                ch,
-                font,
-                scale,
-                id,
-                x,
-                advance,
-            };
-            x += advance;
-            set
-        })
+            return (out, (x - track).max(0.0));
+        }
+
+        // Split into consecutive font runs so complex scripts (e.g. Bengali) shape properly.
+        let mut out = Vec::new();
+        let mut pen_x = 0.0;
+        let mut iter = s.char_indices().peekable();
+        while let Some((run_start, first_ch)) = iter.next() {
+            let (font, sys, scale, _) = self.find(first_ch, px);
+            let mut run_end = run_start + first_ch.len_utf8();
+            while let Some(&(idx, ch)) = iter.peek() {
+                let (next_font, _, _, _) = self.find(ch, px);
+                if !std::ptr::eq(next_font, font) {
+                    break;
+                }
+                iter.next();
+                run_end = idx + ch.len_utf8();
+            }
+            let run = &s[run_start..run_end];
+            if run.chars().any(needs_shaping)
+                && let Some(sys_font) = sys
+                && let Some(shaper_font) = sys_font.shaper_font()
+            {
+                let mut buf = harfrust::Buffer::new();
+                buf.set_flags(
+                    harfrust::BufferFlags::BEGINNING_OF_TEXT | harfrust::BufferFlags::END_OF_TEXT,
+                );
+                buf.push_str(run);
+                buf.guess_segment_properties();
+                let sf = harfrust::ShaperFont::new(shaper_font);
+                if harfrust::shape(&sf, &mut buf, harfrust::ShapeOptions::new()).is_ok() {
+                    let infos = buf.glyph_infos();
+                    let positions = buf.glyph_positions();
+                    let mut starts: Vec<usize> = infos.iter().map(|i| i.cluster as usize).collect();
+                    starts.sort_unstable();
+                    starts.dedup();
+                    let unit_to_px = scale.y / font.height_unscaled();
+                    for (info, pos) in infos.iter().zip(positions.iter()) {
+                        let local_start = info.cluster as usize;
+                        let local_end = cluster_end(run, local_start, &starts);
+                        let advance = pos.x_advance as f32 * unit_to_px + track;
+                        out.push(Set {
+                            byte_start: run_start + local_start,
+                            byte_end: run_start + local_end,
+                            font,
+                            scale,
+                            id: GlyphId(info.glyph_id as u16),
+                            pen_x,
+                            x: pen_x + pos.x_offset as f32 * unit_to_px,
+                            y: -(pos.y_offset as f32 * unit_to_px),
+                            advance,
+                        });
+                        pen_x += advance;
+                    }
+                    continue;
+                }
+            }
+            let scaled = font.as_scaled(scale);
+            let mut before: Option<GlyphId> = None;
+            for (local_start, ch) in run.char_indices() {
+                let id = font.glyph_id(ch);
+                if let Some(p) = before {
+                    pen_x += scaled.kern(p, id);
+                }
+                before = Some(id);
+                let advance = scaled.h_advance(id) + track;
+                out.push(Set {
+                    byte_start: run_start + local_start,
+                    byte_end: run_start + local_start + ch.len_utf8(),
+                    font,
+                    scale,
+                    id,
+                    pen_x,
+                    x: pen_x,
+                    y: 0.0,
+                    advance,
+                });
+                pen_x += advance;
+            }
+        }
+        (out, (pen_x - track).max(0.0))
     }
 
     pub fn width(&self, s: &str) -> f32 {
-        let end = self.set(s, 1.0).last().map_or(0.0, |g| g.x + g.advance);
-        (end - self.track).max(0.0)
+        self.set(s, 1.0).1
     }
 
     /// The longest start of `s` that fits in `max_w`, with an ellipsis when cut.
@@ -117,27 +235,28 @@ impl Face {
         }
         let budget = max_w - self.width("…") + self.track;
         let mut end = 0;
-        for g in self.set(s, 1.0) {
-            if g.x + g.advance > budget {
+        let (set, _) = self.set(s, 1.0);
+        for g in set {
+            if g.pen_x + g.advance > budget {
                 break;
             }
-            end += g.ch.len_utf8();
+            end = end.max(g.byte_end);
         }
         format!("{}…", s[..end].trim_end())
     }
 
     /// The longest end of `s` that fits (an input field showing its newest text).
     pub fn tail_fit<'s>(&self, s: &'s str, max_w: f32) -> &'s str {
-        let set: Vec<Set> = self.set(s, 1.0).collect();
-        let end = set.last().map_or(0.0, |g| g.x + g.advance) - self.track;
+        let (set, end) = self.set(s, 1.0);
         let mut from = 0;
         for g in &set {
-            if end - g.x <= max_w {
+            if end - g.pen_x <= max_w {
+                from = g.byte_start;
                 break;
             }
-            from += g.ch.len_utf8();
+            from = g.byte_end;
         }
-        &s[from..]
+        &s[from.min(s.len())..]
     }
 
     /// Draws `s` from `x` (its baseline at `y`, all in pixels) and returns how far it went.
@@ -154,14 +273,14 @@ impl Face {
         let (w, h) = (pm.width() as i32, pm.height() as i32);
         let clip = clip.map(Mask::data);
         let data = pm.data_mut();
-        let mut end = 0.0;
-        for g in self.set(s, zoom) {
-            end = g.x + g.advance;
+        let (set, end) = self.set(s, zoom);
+        for g in set {
             let (c, alpha) = color(x + g.x);
             if alpha <= 0.003 {
                 continue;
             }
-            let glyph = g.id.with_scale_and_position(g.scale, point(x + g.x, y));
+            let glyph =
+                g.id.with_scale_and_position(g.scale, point(x + g.x, y + g.y));
             let Some(outline) = g.font.outline_glyph(glyph) else {
                 continue;
             };
@@ -255,13 +374,13 @@ fn pieces<'s>(f: &Face, word: &'s str, max_w: f32) -> Vec<&'s str> {
         return vec![word];
     }
     let mut out = Vec::new();
-    let (mut from, mut at, mut from_x) = (0, 0, 0.0);
-    for g in f.set(word, 1.0) {
-        if at > from && g.x + g.advance - from_x > max_w {
-            out.push(&word[from..at]);
-            (from, from_x) = (at, g.x);
+    let (mut from, mut from_x) = (0, 0.0);
+    let (set, _) = f.set(word, 1.0);
+    for g in set {
+        if g.byte_start > from && g.pen_x + g.advance - from_x > max_w {
+            out.push(&word[from..g.byte_start]);
+            (from, from_x) = (g.byte_start, g.pen_x);
         }
-        at += g.ch.len_utf8();
     }
     out.push(&word[from..]);
     out
@@ -319,5 +438,34 @@ mod tests {
         // A missing letter is a box: two different ones would look the same.
         assert_ne!(ink("Ж"), ink("Д"));
         assert_ne!(ink("λ"), ink("ω"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn bengali_text_is_shaped_into_conjuncts() {
+        let f = Face::sans(24.0);
+        let text = "ফাইল এক্সপ্লোরার বন্ধ করে দেওয়া হয়েছে।";
+        let (shaped, w) = f.set(text, 1.0);
+        assert!(w > 0.0);
+        // Shaping folds conjuncts/matras into fewer glyphs than raw Unicode chars.
+        let total_chars = text.chars().count();
+        assert!(
+            shaped.len() < total_chars,
+            "expected shaping to fold conjuncts: {} glyphs vs {total_chars} chars",
+            shaped.len()
+        );
+        if let Ok(path) = std::env::var("WINGMODE_BN_RENDER_PNG") {
+            let mut pm = Pixmap::new((w.ceil() as u32) + 24, 48).unwrap();
+            pm.fill(tiny_skia::Color::from_rgba8(22, 24, 30, 255));
+            f.draw(&mut pm, None, text, (12.0, 32.0), 1.0, &|_| {
+                (Rgb(243, 246, 251), 1.0)
+            });
+            let file = std::fs::File::create(path).unwrap();
+            let mut enc = png::Encoder::new(std::io::BufWriter::new(file), pm.width(), pm.height());
+            enc.set_color(png::ColorType::Rgba);
+            enc.set_depth(png::BitDepth::Eight);
+            let mut writer = enc.write_header().unwrap();
+            writer.write_image_data(pm.data()).unwrap();
+        }
     }
 }

@@ -27,6 +27,7 @@ pub fn run() -> anyhow::Result<ExitCode> {
     // A server that runs one model answers with that one, whatever it is asked for.
     if active.is_local()
         && !catalog::is_ollama(&active.base_url)
+        && !catalog::is_freellmapi(&active.base_url)
         && let Ok((_, models)) = &installed
     {
         active.model = answering(models, &active.model).to_string();
@@ -77,7 +78,7 @@ pub fn run() -> anyhow::Result<ExitCode> {
                     (None, Some(false)) => "text only: it cannot see your screen".into(),
                     _ => String::new(),
                 };
-                let mark = if active.is_local() {
+                let mark = if active.is_local() && !catalog::is_freellmapi(&active.base_url) {
                     mark(&m.id)
                 } else {
                     " ".into()

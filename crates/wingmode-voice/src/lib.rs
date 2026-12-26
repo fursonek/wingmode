@@ -1,16 +1,21 @@
 //! Push-to-talk speech to text for Wingmode.
 //!
 //! Everything runs on this machine: the microphone is read with `cpal`, and NVIDIA
-//! Parakeet TDT 0.6B v3 (25 European languages, Polish included) turns the audio into text
-//! through `sherpa-onnx` on the CPU. No audio leaves the computer.
+//! Parakeet TDT 0.6B v3 (25 European languages, Polish included) or AI4Bharat IndicConformer
+//! (Bangla and English) turns the audio into text through `sherpa-onnx` on the CPU. No audio
+//! leaves the computer.
 //!
-//! The model (466 MB) is not shipped with Wingmode. [`model::install`] downloads it,
-//! but only when the user asks for it.
+//! Speech models are separate downloads and are not shipped with Wingmode. They are fetched
+//! only when the user asks for them.
 
 #[cfg(feature = "engine")]
 pub mod capture;
 pub mod endpoint;
+#[cfg(feature = "engine")]
+pub mod indic_tts;
 pub mod model;
+#[cfg(feature = "engine")]
+mod ort_ffi;
 #[cfg(feature = "engine")]
 pub mod play;
 #[cfg(feature = "engine")]
@@ -23,7 +28,7 @@ pub mod tts;
 #[cfg(feature = "engine")]
 pub use capture::{Recorder, Recording};
 #[cfg(feature = "engine")]
-pub use stt::{Parakeet, Transcript};
+pub use stt::{BanglaStt, Engine, Parakeet, Transcript};
 
 /// What went wrong, in words fit to show the user.
 #[derive(Debug, Clone, PartialEq, Eq)]

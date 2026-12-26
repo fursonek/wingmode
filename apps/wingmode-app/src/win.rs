@@ -177,6 +177,12 @@ pub fn bring_to_front(h: Hwnd) {
     }
 }
 
+/// True while the physical Escape key is held down.
+pub fn esc_down() -> bool {
+    // SAFETY: read-only key state query.
+    (unsafe { GetAsyncKeyState(0x1B) } as u16 & 0x8000) != 0
+}
+
 /// Lets this process take the foreground next (the Island, to type in it): a tagged tap of an
 /// unassigned key makes it the process that received the last input.
 pub fn allow_focus() {

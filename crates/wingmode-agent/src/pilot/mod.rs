@@ -76,6 +76,8 @@ pub struct FlightOptions {
     pub budget: Option<Budget>,
     /// Tools of other programs the flight may call.
     pub tools: Option<Arc<dyn Tools>>,
+    /// Prefer Bangla (+ mixed English) when interpreting transcribed tasks. Only set for the Bangla STT model.
+    pub prefer_bangla: bool,
 }
 
 /// The most a flight may spend on the model.
@@ -168,6 +170,7 @@ impl FlightOptions {
             policy: Policy::default(),
             budget: None,
             tools: None,
+            prefer_bangla: false,
         }
     }
 
@@ -184,6 +187,11 @@ impl FlightOptions {
                 _ => TierPolicy::from_env(),
             },
             reflex: s.reflex,
+            prefer_bangla: s.prefer_bangla
+                && matches!(
+                    s.voice_model.trim().to_ascii_lowercase().as_str(),
+                    "bangla" | "omni"
+                ),
             policy: Policy {
                 deny: s.deny.clone(),
                 only: None,

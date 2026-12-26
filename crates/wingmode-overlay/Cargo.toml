@@ -12,6 +12,7 @@ repository.workspace = true
 wingmode-core.workspace = true
 wingmode-theme.workspace = true
 ab_glyph.workspace = true
+harfrust = "0.15.0"
 tiny-skia.workspace = true
 tracing.workspace = true
 memmap2.workspace = true

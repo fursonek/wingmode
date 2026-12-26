@@ -43,6 +43,8 @@ impl WingmodeApp {
             self.settings_at = written_at();
         }
         self.setup = Setup::new(&self.settings);
+        self.speech
+            .set_bangla_style(self.settings.bangla_voice_style);
         self.follow_tools();
     }
 
@@ -74,6 +76,8 @@ impl WingmodeApp {
         self.settings.live &= !self.preview_only;
         self.settings_at = written_at();
         self.setup = Setup::new(&self.settings);
+        self.speech
+            .set_bangla_style(self.settings.bangla_voice_style);
         self.follow_tools();
         let keys = Keys::from_settings(&self.settings.shortcut);
         if keys != self.shortcut.keys() {
@@ -124,6 +128,7 @@ impl WingmodeApp {
             Ok(()) => {
                 self.key_input.clear();
                 self.setup = Setup::new(&self.settings);
+                self.refresh_models();
                 self.test_key(ctx);
                 self.key_note = Some((
                     format!(
@@ -171,6 +176,7 @@ impl WingmodeApp {
         match self.secret().delete() {
             Ok(_) => {
                 self.setup = Setup::new(&self.settings);
+                self.refresh_models();
                 self.key_note =
                     Some(("Key removed from Windows Credential Manager.".into(), false));
             }

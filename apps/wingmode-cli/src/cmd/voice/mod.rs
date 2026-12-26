@@ -19,7 +19,7 @@ use crate::term::{ice, muted, volt};
 pub enum VoiceCmd {
     /// Is the voice model installed, and where.
     Status,
-    /// Download NVIDIA Parakeet TDT 0.6B v3 (466 MB) for local speech to text.
+    /// Download the local speech to text model (the one the settings pick).
     Install,
     /// Delete the downloaded voice model.
     Remove,
@@ -38,12 +38,20 @@ pub enum VoiceCmd {
 pub fn run(what: VoiceCmd) -> anyhow::Result<ExitCode> {
     match what {
         VoiceCmd::Status => {
+            let active = model::active();
+            let words = if active.name == model::BANGLA_STT.name {
+                "Bangla + English model"
+            } else {
+                "model"
+            };
             match model::installed() {
                 Some(d) => println!("  {}  {}", volt("installed"), d.display()),
                 None => println!(
-                    "  {}  run {} to download it (466 MB)",
+                    "  {}  run {} to download the {} ({} MB)",
                     muted("not installed"),
-                    ice("wingmode voice install")
+                    ice("wingmode voice install"),
+                    words,
+                    active.bytes / 1_000_000
                 ),
             }
             Ok(ExitCode::SUCCESS)
@@ -60,11 +68,12 @@ pub fn run(what: VoiceCmd) -> anyhow::Result<ExitCode> {
 }
 
 fn install() -> anyhow::Result<ExitCode> {
+    let active = model::active();
     if let Some(d) = model::installed() {
         println!("  Already installed in {}", d.display());
         return Ok(ExitCode::SUCCESS);
     }
-    println!("  Downloading {}", muted(model::URL));
+    println!("  Downloading {}", muted(active.url));
     let t0 = Instant::now();
     let mut last = Instant::now() - Duration::from_secs(1);
     let cancel = AtomicBool::new(false);

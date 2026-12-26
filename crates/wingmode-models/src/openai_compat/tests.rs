@@ -289,17 +289,58 @@ async fn lists_models() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
         .and(path("/v1/models"))
-        .respond_with(
-            ResponseTemplate::new(200).set_body_json(
-                json!({ "data": [{ "id": "models/b" }, { "id": "a" }, { "x": 1 }] }),
-            ),
-        )
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "data": [
+                { "id": "models/b" },
+                { "id": "a" },
+                { "x": 1 }
+            ]
+        })))
         .mount(&server)
         .await;
     let served = provider(&server).list_models().await.unwrap();
     let ids: Vec<&str> = served.iter().map(|m| m.id.as_str()).collect();
     assert_eq!(ids, ["a", "b"]);
     assert_eq!(served[0].sees, None);
+}
+
+#[tokio::test]
+async fn freellmapi_queries_ready_vision_models() {
+    use wiremock::matchers::query_param;
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/freellmapi/v1/models"))
+        .and(query_param("supports_vision", "true"))
+        .and(query_param("execution_status", "ready"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "data": [
+                { "id": "auto", "supports_vision": true, "execution_status": "ready" },
+                { "id": "embed-auto", "type": "embedding" },
+                { "id": "text-embedding-3-small" },
+                { "id": "whisper-large-v3" },
+                { "id": "gpt-4o-mini-tts" },
+                { "id": "dall-e-3" },
+                { "id": "text-only", "supports_vision": false },
+                { "id": "down-model", "supports_vision": true, "execution_status": "exhausted" },
+                { "id": "vision-ok", "supports_vision": true, "execution_status": "ready" },
+                { "id": "no-img", "architecture": { "input_modalities": ["text"], "output_modalities": ["text"] } },
+                { "id": "img-ok", "architecture": { "input_modalities": ["text", "image"], "output_modalities": ["text"] } }
+            ]
+        })))
+        .mount(&server)
+        .await;
+    let p = OpenAiCompat::new(OpenAiCompatConfig {
+        name: "FreeLLMAPI".into(),
+        base_url: format!("{}/freellmapi/v1", server.uri()),
+        api_key: Some("freellmapi-test".into()),
+        model: "auto".into(),
+        effort: "low".into(),
+        timeout: Duration::from_secs(5),
+    })
+    .unwrap();
+    let served = p.list_models().await.unwrap();
+    let ids: Vec<&str> = served.iter().map(|m| m.id.as_str()).collect();
+    assert_eq!(ids, ["auto", "img-ok", "vision-ok"]);
 }
 
 /// What Strata lists: the model it runs, its other names, and one that makes pictures.

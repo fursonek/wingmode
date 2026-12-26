@@ -138,6 +138,8 @@ pub struct WingmodeApp {
     preview_only: bool,
     /// The person has been told that another app owns the shortcut.
     told_keys: bool,
+    /// Tracks Escape edge so listening or speech can stop even without Island focus.
+    esc_down: bool,
     /// The first pass of [`App::logic`] is over.
     started: bool,
 }
@@ -266,9 +268,11 @@ impl WingmodeApp {
             demo_flying: false,
             preview_only: launch.preview,
             told_keys: false,
+            esc_down: false,
             started: false,
         };
         if launch.demo.is_none() {
+            app.speech.set_bangla_style(app.settings.bangla_voice_style);
             app.load_flights();
             app.check_sign_in(ctx);
             app.follow_tools();
@@ -356,6 +360,27 @@ impl App for WingmodeApp {
         self.poll_key_test();
         self.poll_sign_in();
         self.poll_voice(ctx);
+        // Escape stops listening, transcribing, speaking, a hold, or a preview flight even when
+        // the Island lacks keyboard focus. Live flights use Handover's double-Esc instead.
+        let preview_fly = self.flying() && !self.log.live;
+        if self.voice.busy() || self.speech.speaking() || self.hold.is_some() || preview_fly {
+            let down = win::esc_down();
+            if down && !self.esc_down {
+                if self.voice.busy() {
+                    self.cancel_listening();
+                } else if self.hold.is_some() {
+                    self.answer(HoldAnswer::Cancel);
+                } else if preview_fly {
+                    self.stop_flight();
+                } else if self.speech.speaking() {
+                    self.speech.stop();
+                }
+            }
+            self.esc_down = down;
+            ctx.request_repaint_after(Duration::from_millis(35));
+        } else {
+            self.esc_down = win::esc_down();
+        }
         if self.shortcut.talk.swap(false, Ordering::SeqCst) {
             self.talk_down(ctx);
         }

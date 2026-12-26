@@ -5,18 +5,15 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, bail};
-use wingmode_voice::{Parakeet, Recorder, model, stt};
+use anyhow::Context;
+use wingmode_voice::{Engine, Recorder, model, stt};
 
 use crate::cmd::bench::Row;
 use crate::term::{ice, muted};
 
-fn load() -> anyhow::Result<Parakeet> {
-    let Some(dir) = model::installed() else {
-        bail!("The voice model is not installed. Run `wingmode voice install` first.");
-    };
+fn load() -> anyhow::Result<Engine> {
     let t0 = Instant::now();
-    let p = Parakeet::load(&dir)?;
+    let p = Engine::active()?;
     println!(
         "  {}",
         muted(&format!("model loaded in {} ms", t0.elapsed().as_millis()))
@@ -25,7 +22,7 @@ fn load() -> anyhow::Result<Parakeet> {
 }
 
 pub fn test(wav: Option<PathBuf>, secs: Option<f64>) -> anyhow::Result<ExitCode> {
-    let parakeet = load()?;
+    let engine = load()?;
     let (rate, samples) = if let Some(secs) = secs {
         let rec = Recorder::start()?;
         println!("  Recording {secs:.0} s from {}. Speak now.", rec.device);
@@ -64,7 +61,7 @@ pub fn test(wav: Option<PathBuf>, secs: Option<f64>) -> anyhow::Result<ExitCode>
             break;
         }
     }
-    let t = parakeet.transcribe(rate, &samples);
+    let t = engine.transcribe(rate, &samples);
     println!(
         "  {}",
         ice(if t.text.is_empty() {
@@ -96,18 +93,22 @@ pub fn test(wav: Option<PathBuf>, secs: Option<f64>) -> anyhow::Result<ExitCode>
 
 /// `wingmode bench voice`: recognition latency on a WAV file.
 pub fn bench(runs: u32, wav: Option<PathBuf>) -> anyhow::Result<Row> {
-    let parakeet = load()?;
+    let engine = load()?;
     let path = match wav {
         Some(p) => p,
         None => model::sample_wav().context("No sample WAV in the model folder; pass --wav")?,
     };
     let (rate, samples) = stt::read_wav(&path)?;
-    parakeet.transcribe(rate, &samples); // warm up
+    engine.transcribe(rate, &samples); // warm up
     let ms: Vec<f64> = (0..runs.max(1))
-        .map(|_| parakeet.transcribe(rate, &samples).took.as_secs_f64() * 1000.0)
+        .map(|_| engine.transcribe(rate, &samples).took.as_secs_f64() * 1000.0)
         .collect();
     let audio = samples.len() as f64 / f64::from(rate.max(1));
+    let words = match &engine {
+        Engine::Bangla(_) => "IndicConformer Bengali",
+        Engine::Parakeet(_) => "Parakeet TDT 0.6B v3",
+    };
     Ok(Row::of("End of speech to words", ms)
         .target(250.0)
-        .note(format!("{audio:.1} s of speech, Parakeet TDT 0.6B v3")))
+        .note(format!("{audio:.1} s of speech, {words}")))
 }

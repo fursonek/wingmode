@@ -20,6 +20,13 @@ use super::{
 };
 use crate::trace::{Trace, without};
 
+/// One-line Bangla+English hint added per step (only when Bangla STT + preference are active),
+/// so the cached system prompt stays byte-stable and European 25 is unaffected.
+const BANGLA_HINT: &str = "Preferred spoken languages: Bangla and English. The task may mix both languages, \
+transliterate English into Bengali (e.g. ফাইল এক্সপ্লোরার = File Explorer), split English words across \
+Bengali and Latin letters (e.g. কmপলিট = complete), or romanize Bengali inside English (e.g. kore dao / \
+cordae = করে দাও). Interpret such speech errors as Bangla or English, never as Hindi or another similar language.";
+
 /// Pauses before asking a model that did not answer again.
 const RETRY_PAUSES: [Duration; 3] = [
     Duration::from_millis(600),
@@ -181,22 +188,27 @@ where
             };
 
             let tree_text = send_tree.then(|| view.snap.compact());
+            let mut user = prompt::user_message(
+                &opts.task,
+                step,
+                opts.max_steps,
+                prompt::View {
+                    image: img.as_ref().map(|i| (i.width, i.height)),
+                    tree: tree_text.as_deref(),
+                    board: &board(&opts.earlier, &c.tasks),
+                    windows: &windows_text(&view.windows),
+                    all_monitors,
+                    thousandths,
+                },
+                &compact_history(&c.history, MAX_HISTORY_ENTRIES),
+            );
+            if opts.prefer_bangla {
+                user.push_str("\n\n");
+                user.push_str(BANGLA_HINT);
+            }
             let req = PlanRequest {
                 system: system.to_string(),
-                user: prompt::user_message(
-                    &opts.task,
-                    step,
-                    opts.max_steps,
-                    prompt::View {
-                        image: img.as_ref().map(|i| (i.width, i.height)),
-                        tree: tree_text.as_deref(),
-                        board: &board(&opts.earlier, &c.tasks),
-                        windows: &windows_text(&view.windows),
-                        all_monitors,
-                        thousandths,
-                    },
-                    &compact_history(&c.history, MAX_HISTORY_ENTRIES),
-                ),
+                user,
                 image_jpeg: img.as_ref().map(|i| i.jpeg.clone()),
                 max_tokens: opts.max_tokens,
             };

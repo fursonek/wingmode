@@ -201,11 +201,16 @@ where
     T: SizedSample + Send + 'static,
     f32: FromSample<T>,
 {
+    let warned = AtomicBool::new(false);
     device
         .build_input_stream::<T, _, _>(
             config,
             move |data: &[T], _| sink.push(data),
-            |e| tracing::warn!("microphone: {e}"),
+            move |e| {
+                if !warned.swap(true, Ordering::Relaxed) {
+                    tracing::warn!("microphone: {e}");
+                }
+            },
             None,
         )
         .map_err(|e| err(format!("The microphone cannot be opened: {e}")))
