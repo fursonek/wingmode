@@ -146,7 +146,7 @@ pub fn segmented(ui: &mut Ui, id: Id, labels: &[&str], selected: &mut usize) -> 
         .iter()
         .map(|l| ui.fonts_mut(|f| f.layout_no_wrap((*l).into(), sans_bold(12.5), INK)))
         .collect();
-    let pad = vec2(12.0, 5.5);
+    let pad = vec2(if labels.len() > 5 { 9.0 } else { 12.0 }, 5.5);
     let inner = 3.0;
     let widths: Vec<f32> = galleys.iter().map(|g| g.size().x + 2.0 * pad.x).collect();
     let h = galleys[0].size().y + 2.0 * pad.y;

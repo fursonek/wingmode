@@ -12,6 +12,16 @@ pub struct SystemFont {
     pub name: &'static str,
     pub bytes: &'static [u8],
     pub font: FontRef<'static>,
+    shaper: OnceLock<Option<harfrust::Font>>,
+}
+
+impl SystemFont {
+    /// Parsed `harfrust` face for complex scripts such as Bengali, built on first use.
+    pub fn shaper_font(&self) -> Option<&harfrust::Font> {
+        self.shaper
+            .get_or_init(|| harfrust::Font::new(harfrust::font::Blob::from(self.bytes.to_vec()), 0))
+            .as_ref()
+    }
 }
 
 /// Regular and bold files, in the order they are asked. The first two answer for most of the
@@ -65,6 +75,7 @@ fn open(name: &'static str) -> Option<SystemFont> {
         name,
         bytes,
         font: FontRef::try_from_slice(bytes).ok()?,
+        shaper: OnceLock::new(),
     })
 }
 

@@ -13,10 +13,12 @@ use crate::paths;
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Settings {
-    /// `claude`, `openai`, `gemini`, `openrouter` or `local`.
+    /// `claude`, `openai`, `gemini`, `openrouter`, `freellmapi` or `local`.
     pub provider: String,
     /// The model picked for each provider. One that is not here uses its default.
     pub models: BTreeMap<String, String>,
+    /// The address of a FreeLLMAPI router; empty means `http://127.0.0.1:31415/v1`.
+    pub freellmapi_url: String,
     /// The address of a local model server; empty means Ollama's.
     pub local_url: String,
     /// How long the model thinks: `low`, `medium` or `high`.
@@ -58,10 +60,16 @@ pub struct Settings {
 
     /// Voice: when the person stops talking, write it down and fly it, no Enter needed.
     pub voice_send: bool,
+    /// The speech to text model: `parakeet` (25 European languages) or `bangla` (Bangla + EN).
+    pub voice_model: String,
+    /// When using the Bangla model, prefer Bangla (+ mixed English) over Hindi/similar scripts.
+    pub prefer_bangla: bool,
     /// Wingmode says its questions and results out loud, on this computer.
     pub speak: bool,
     /// Which of the natural voice's speakers (0-9).
     pub voice_speaker: i32,
+    /// Which Bengali voice (0 = female, 1 = male).
+    pub bangla_voice_style: i32,
     /// After a spoken task, the microphone stays open a few seconds for a follow-up.
     pub follow_up: bool,
 }
@@ -77,6 +85,7 @@ impl Default for Settings {
         Self {
             provider: "claude".into(),
             models: BTreeMap::new(),
+            freellmapi_url: String::new(),
             local_url: String::new(),
             effort: "low".into(),
             local_only: false,
@@ -94,8 +103,11 @@ impl Default for Settings {
             animations: "system".into(),
             onboarded: false,
             voice_send: true,
+            voice_model: "parakeet".into(),
+            prefer_bangla: true,
             speak: true,
             voice_speaker: 6,
+            bangla_voice_style: 0,
             follow_up: true,
         }
     }
@@ -169,6 +181,7 @@ impl Settings {
         if self.shortcut.trim().is_empty() {
             self.shortcut = DEFAULT_SHORTCUT.into();
         }
+        self.bangla_voice_style = self.bangla_voice_style.clamp(0, 1);
     }
 
     pub fn save(&self) -> std::io::Result<()> {

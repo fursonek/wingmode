@@ -5615,6 +5615,7 @@ name = "wingmode-overlay"
 version = "0.2.0"
 dependencies = [
  "ab_glyph",
+ "harfrust",
  "memmap2",
  "png",
  "tiny-skia",
@@ -5653,11 +5654,13 @@ version = "0.2.0"
 dependencies = [
  "bzip2 0.6.1",
  "cpal",
+ "flate2",
  "serde_json",
  "sha2",
  "sherpa-onnx",
  "tar",
  "tracing",
+ "unicode-normalization",
  "ureq 3.6.0",
  "wingmode-config",
  "wingmode-core",

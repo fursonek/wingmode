@@ -18,6 +18,8 @@ const EFFORTS: [&str; 3] = ["low", "medium", "high"];
 pub struct ModelPage {
     /// A model id being typed, and the provider it is for.
     typed: Option<(String, String)>,
+    /// Filters the model list when there are more than 5 models.
+    search: String,
     /// The address asked for its models, and what it said.
     asked: Option<String>,
     asking: Option<Pending<Result<Vec<Served>>>>,
@@ -91,7 +93,7 @@ impl WingmodeApp {
             ) {
                 self.save_settings();
             }
-            if self.settings.local_only && self.settings.provider != "local" {
+            if self.settings.local_only && !self.setup.as_ref().is_ok_and(Setup::is_local) {
                 ui.add_space(8.0);
                 note(
                     ui,
@@ -114,6 +116,9 @@ impl WingmodeApp {
         if segmented(ui, Id::unique("provider"), &segs, &mut p) {
             self.settings.provider = PROVIDERS[p].id.into();
             self.page.model.typed = None;
+            self.page.model.search.clear();
+            self.page.model.asked = None;
+            self.page.model.installed = None;
             self.save_settings();
             self.forget_key_input();
         }
@@ -143,6 +148,12 @@ impl WingmodeApp {
     fn model_list(&mut self, ui: &mut Ui) {
         let info = catalog::provider(&self.settings.provider);
         let local = info.id == "local";
+        let freellmapi = info.id == "freellmapi";
+        let asks_server = local || freellmapi;
+        let has_key = self
+            .setup
+            .as_ref()
+            .is_ok_and(|s| s.key_from != KeyFrom::Nowhere);
         let mut chosen = self
             .settings
             .model()
@@ -153,24 +164,67 @@ impl WingmodeApp {
             .setup
             .as_ref()
             .is_ok_and(|s| catalog::is_ollama(&s.base_url));
-        let offered = if local && !ollama { &[] } else { info.models };
+        let offered = if freellmapi || (local && !ollama) {
+            &[]
+        } else {
+            info.models
+        };
         let mut blind = false;
         let mut pick = None;
         let mut listed = Vec::new();
 
-        if local {
-            self.ask_local(ui);
-            self.local_address(ui);
+        if asks_server {
+            self.ask_server(ui, freellmapi);
+            self.server_address(ui, freellmapi);
             ui.add_space(12.0);
         }
         caption(ui, "Model");
         ui.add_space(4.0);
-        ui.scope(|ui| {
+        let server_count = if asks_server {
+            self.page
+                .model
+                .installed
+                .as_ref()
+                .and_then(|r| r.as_ref().ok())
+                .map_or(0, Vec::len)
+        } else {
+            0
+        };
+        let static_count = offered.len();
+        let scrollable = server_count + static_count > 5;
+        if scrollable {
+            let search_edit = egui::TextEdit::singleline(&mut self.page.model.search)
+                .hint_text(egui::RichText::new("Search models").color(INK_MUTED))
+                .font(sans(12.5))
+                .desired_width(ui.available_width());
+            field(ui, search_edit);
+            ui.add_space(6.0);
+        }
+        let query = if scrollable {
+            self.page.model.search.trim().to_ascii_lowercase()
+        } else {
+            String::new()
+        };
+        let matches = |a: &str, b: &str, c: &str| {
+            query.is_empty()
+                || a.to_ascii_lowercase().contains(&query)
+                || b.to_ascii_lowercase().contains(&query)
+                || c.to_ascii_lowercase().contains(&query)
+        };
+        let mut show_rows = |ui: &mut Ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
-            if local {
+            let mut shown = 0usize;
+            if asks_server {
                 match &self.page.model.installed {
+                    Some(Ok(found)) if found.is_empty() && freellmapi => {
+                        note(
+                            ui,
+                            "No ready vision-capable models returned by this server.",
+                            false,
+                        );
+                    }
                     Some(Ok(found)) => {
-                        if !ollama {
+                        if local && !ollama {
                             chosen = answering(found, &chosen).to_string();
                         }
                         for m in found.iter().filter(|m| m.alias_of.is_none()) {
@@ -178,17 +232,48 @@ impl WingmodeApp {
                             let on = m.id == chosen;
                             let text_only = m.sees == Some(false);
                             blind |= on && text_only;
-                            let right = if text_only { "text only" } else { "installed" };
+                            if !matches(&m.id, "", "") {
+                                continue;
+                            }
+                            let right = if text_only {
+                                "text only"
+                            } else if freellmapi {
+                                "available"
+                            } else {
+                                "installed"
+                            };
                             let row = Id::unique(("model", &m.id));
                             if choice_row(ui, row, on, &m.id, "", right).clicked() {
                                 pick = Some(m.id.clone());
                             }
+                            shown += 1;
                         }
                         if found.is_empty() && !ollama {
                             note(ui, "The server answers, but it has no model loaded.", true);
                         }
+                        if freellmapi
+                            && self.page.model.typed.is_none()
+                            && !found.iter().any(|m| m.alias_of.is_none() && m.id == chosen)
+                            && let Some(first) = found.iter().find(|m| m.alias_of.is_none())
+                        {
+                            pick = Some(first.id.clone());
+                        }
+                    }
+                    Some(Err(_)) if freellmapi && !has_key => {
+                        note(
+                            ui,
+                            "Save your API key above to load compatible models.",
+                            false,
+                        );
                     }
                     Some(Err(e)) => note(ui, &e.to_string(), true),
+                    None if freellmapi && !has_key => {
+                        note(
+                            ui,
+                            "Save your API key above to load compatible models.",
+                            false,
+                        );
+                    }
                     None => {
                         ui.horizontal(|ui| {
                             spinner(ui, ICE);
@@ -199,6 +284,10 @@ impl WingmodeApp {
             }
             for m in offered {
                 if listed.iter().any(|l| l == m.id) {
+                    continue;
+                }
+                listed.push(m.id.into());
+                if !matches(m.id, m.name, m.note) {
                     continue;
                 }
                 let right = if local {
@@ -218,9 +307,21 @@ impl WingmodeApp {
                         ));
                     }
                 }
-                listed.push(m.id.into());
+                shown += 1;
             }
-        });
+            if !query.is_empty() && shown == 0 {
+                note(ui, "No models match your search.", false);
+            }
+        };
+        if scrollable {
+            egui::ScrollArea::vertical()
+                .id_salt("model-list-scroll")
+                .max_height(220.0)
+                .auto_shrink([false, true])
+                .show(ui, |ui| show_rows(ui));
+        } else {
+            ui.scope(|ui| show_rows(ui));
+        }
 
         if blind {
             ui.add_space(6.0);
@@ -255,53 +356,84 @@ impl WingmodeApp {
         }
     }
 
-    /// The address of the local server.
-    fn local_address(&mut self, ui: &mut Ui) {
+    /// The address of the FreeLLMAPI router or local server.
+    fn server_address(&mut self, ui: &mut Ui, freellmapi: bool) {
         caption(ui, "Server address");
         ui.add_space(4.0);
+        let hint = if freellmapi {
+            catalog::FREELLMAPI_URL
+        } else {
+            catalog::provider("local").base_url
+        };
+        let mut url = if freellmapi {
+            self.settings.freellmapi_url.clone()
+        } else {
+            self.settings.local_url.clone()
+        };
+        let mut save = false;
+        let mut retry = false;
         ui.horizontal(|ui| {
-            let edit = egui::TextEdit::singleline(&mut self.settings.local_url)
-                .hint_text(
-                    egui::RichText::new(catalog::provider("local").base_url).color(INK_MUTED),
-                )
+            let edit = egui::TextEdit::singleline(&mut url)
+                .hint_text(egui::RichText::new(hint).color(INK_MUTED))
                 .font(mono(12.5))
                 .desired_width(ui.available_width() - 108.0);
             let r = field(ui, edit);
+            if r.changed() {
+                if freellmapi {
+                    self.settings.freellmapi_url = url.clone();
+                } else {
+                    self.settings.local_url = url.clone();
+                }
+            }
             if r.lost_focus() {
-                self.save_settings();
+                save = true;
             }
             let again = button(ui, "Look again", ButtonStyle::Secondary);
             if again.clicked() || (r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter))) {
-                self.page.model.asked = None;
+                retry = true;
             }
         });
-        ui.add_space(4.0);
-        note(
-            ui,
-            "Ollama, LM Studio, Strata, PolyStrata, llama-server or vLLM",
-            false,
-        );
-        let mut take = None;
-        for (i, f) in self.page.model.others.iter().enumerate() {
-            ui.add_space(12.0);
-            let what = format!("{} · {}", f.url, f.offers());
-            setting_row(ui, "Another server is running", &what, |ui| {
-                if small_button(ui, "Use it", ButtonStyle::Secondary).clicked() {
-                    take = Some(i);
-                }
-            });
-        }
-        if let Some(i) = take {
-            let f = self.page.model.others.swap_remove(i);
-            let asked = self.settings.model().unwrap_or_default().to_string();
-            self.settings.set_model(answering(&f.models, &asked));
-            self.settings.local_url = f.url;
+        if save {
             self.save_settings();
+        }
+        if retry {
+            self.page.model.asked = None;
+        }
+        ui.add_space(4.0);
+        let help = if freellmapi {
+            "Defaults to FreeLLMAPI (127.0.0.1:31415/v1). Only ready, vision-capable models are fetched"
+        } else {
+            "Ollama, LM Studio, Strata, PolyStrata, llama-server or vLLM"
+        };
+        note(ui, help, false);
+        if !freellmapi {
+            let mut take = None;
+            for (i, f) in self.page.model.others.iter().enumerate() {
+                ui.add_space(12.0);
+                let what = format!("{} · {}", f.url, f.offers());
+                setting_row(ui, "Another server is running", &what, |ui| {
+                    if small_button(ui, "Use it", ButtonStyle::Secondary).clicked() {
+                        take = Some(i);
+                    }
+                });
+            }
+            if let Some(i) = take {
+                let f = self.page.model.others.swap_remove(i);
+                let asked = self.settings.model().unwrap_or_default().to_string();
+                self.settings.set_model(answering(&f.models, &asked));
+                self.settings.local_url = f.url;
+                self.save_settings();
+            }
         }
     }
 
-    /// Finds out which models the local server has, once per address.
-    fn ask_local(&mut self, ui: &Ui) {
+    /// Re-fetches the server's model list (for example after saving or removing a key).
+    pub(in crate::app) fn refresh_models(&mut self) {
+        self.page.model.asked = None;
+    }
+
+    /// Finds out which models the server has, once per address.
+    fn ask_server(&mut self, ui: &Ui, freellmapi: bool) {
         let page = &mut self.page.model;
         if let Some(done) = page.asking.as_ref().and_then(Pending::take) {
             page.asking = None;
@@ -311,19 +443,32 @@ impl WingmodeApp {
             page.finding = None;
             page.others = done.unwrap_or_default();
         }
+        let has_key = self
+            .setup
+            .as_ref()
+            .is_ok_and(|s| s.key_from != KeyFrom::Nowhere);
+        if freellmapi && !has_key {
+            return;
+        }
+        let key = if freellmapi {
+            format!("freellmapi:{}", self.settings.freellmapi_url)
+        } else {
+            format!("local:{}", self.settings.local_url)
+        };
         let typing = ui.memory(|m| m.focused().is_some());
-        if page.asked.as_ref() != Some(&self.settings.local_url) && page.asking.is_none() && !typing
-        {
-            page.asked = Some(self.settings.local_url.clone());
+        if page.asked.as_ref() != Some(&key) && page.asking.is_none() && !typing {
+            page.asked = Some(key);
             page.installed = None;
             page.others.clear();
-            let known = self
-                .setup
-                .as_ref()
-                .map_or_else(|_| String::new(), |s| s.base_url.clone());
-            page.finding = Some(Pending::ask(ui.ctx(), move || async move {
-                Ok(local::find(&known).await)
-            }));
+            if !freellmapi {
+                let known = self
+                    .setup
+                    .as_ref()
+                    .map_or_else(|_| String::new(), |s| s.base_url.clone());
+                page.finding = Some(Pending::ask(ui.ctx(), move || async move {
+                    Ok(local::find(&known).await)
+                }));
+            }
             let settings = self.settings.clone();
             page.asking = Some(Pending::ask(ui.ctx(), move || installed(settings)));
         }

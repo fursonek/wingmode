@@ -53,7 +53,7 @@ const fn model(
     }
 }
 
-pub const PROVIDERS: [ProviderInfo; 5] = [
+pub const PROVIDERS: [ProviderInfo; 6] = [
     ProviderInfo {
         id: "claude",
         name: "Claude",
@@ -168,6 +168,15 @@ pub const PROVIDERS: [ProviderInfo; 5] = [
         key_page: "openrouter.ai/keys",
     },
     ProviderInfo {
+        id: "freellmapi",
+        name: "Custom",
+        seg: "Custom",
+        base_url: FREELLMAPI_URL,
+        models: &[model("auto", "Auto", "picks a ready vision model", None)],
+        needs_key: true,
+        key_page: "http://127.0.0.1:31415",
+    },
+    ProviderInfo {
         id: "local",
         name: "Local",
         seg: "Local",
@@ -278,6 +287,15 @@ pub fn is_ollama(url: &str) -> bool {
     rest.split('/')
         .next()
         .is_some_and(|h| h.ends_with(":11434"))
+}
+
+/// Default desktop address for FreeLLMAPI's unified OpenAI-compatible router.
+pub const FREELLMAPI_URL: &str = "http://127.0.0.1:31415/v1";
+
+/// Whether `url` points at FreeLLMAPI (desktop default port 31415 or name in host/path).
+pub fn is_freellmapi(url: &str) -> bool {
+    let lower = url.to_ascii_lowercase();
+    lower.contains(":31415") || lower.contains("freellmapi")
 }
 
 /// Whether an address is this computer or the home network, where nothing leaves for the

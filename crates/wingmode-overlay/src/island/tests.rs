@@ -236,7 +236,32 @@ fn controls_have_hit_targets() {
     assert!(ids(&find("hold")).contains(&IslandHit::Cancel));
     assert!(ids(&find("result")).contains(&IslandHit::Dismiss));
     assert!(ids(&find("type")).contains(&IslandHit::Send));
+    assert!(ids(&find("type")).contains(&IslandHit::Mic));
     assert!(ids(&find("hint")).contains(&IslandHit::Keyboard));
+    // Verify clicking the Mic center in typing mode resolves to Mic (not Input/Mode/Send/Body).
+    let v = find("type");
+    let a = anim_for(&v);
+    for scale in [1.0, 1.5] {
+        let f = render_island(&IslandSnapshot {
+            view: &v,
+            ghost: None,
+            anim: &a,
+            scale,
+            time: 0.0,
+            hovered: None,
+            animate: false,
+        })
+        .unwrap();
+        let mic = f.hits.iter().find(|h| h.id == IslandHit::Mic).unwrap();
+        let (mx, my) = (mic.rect.0 + mic.rect.2 / 2.0, mic.rect.1 + mic.rect.3 / 2.0);
+        let top = f
+            .hits
+            .iter()
+            .rev()
+            .find(|h| h.id != IslandHit::Body && h.contains(mx, my))
+            .map(|h| h.id);
+        assert_eq!(top, Some(IslandHit::Mic), "scale={scale}");
+    }
     // A live flight lets clicks through: no stop button to miss.
     assert!(!ids(&find("fly")).contains(&IslandHit::Stop));
     assert!(ids(&find("fly-caption")).contains(&IslandHit::Stop));

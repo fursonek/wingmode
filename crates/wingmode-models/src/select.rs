@@ -110,6 +110,15 @@ impl Setup {
         };
         let base_url = match (env_url, info) {
             (Some(u), _) => u,
+            (None, Some(p))
+                if p.id == "freellmapi" && !settings.freellmapi_url.trim().is_empty() =>
+            {
+                settings
+                    .freellmapi_url
+                    .trim()
+                    .trim_end_matches('/')
+                    .to_string()
+            }
             (None, Some(p)) if p.id == "local" && !settings.local_url.trim().is_empty() => {
                 settings.local_url.trim().trim_end_matches('/').to_string()
             }
@@ -352,9 +361,16 @@ mod tests {
         for p in &PROVIDERS {
             let s = setup(&on(p.id), &[]).unwrap();
             assert_eq!(s.key.as_deref(), Some(format!("{}-key", p.id).as_str()));
-            assert_eq!(s.base_url, p.base_url);
+            assert_eq!(
+                s.base_url,
+                if p.id == "freellmapi" {
+                    catalog::FREELLMAPI_URL
+                } else {
+                    p.base_url
+                }
+            );
             assert_eq!(s.model, p.default_model());
-            assert_eq!(s.is_local(), p.id == "local");
+            assert_eq!(s.is_local(), p.id == "local" || p.id == "freellmapi");
         }
     }
 

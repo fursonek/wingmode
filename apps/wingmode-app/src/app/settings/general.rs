@@ -282,9 +282,22 @@ impl WingmodeApp {
             ui.add_space(6.0);
             body(
                 ui,
-                "Parakeet turns speech into text on this computer: no audio leaves it.",
+                "Speech is turned into text on this computer: no audio leaves it.",
             );
             ui.add_space(8.0);
+            self.voice_model_row(ui);
+            if self.bangla_selected() {
+                between(ui);
+                if switch_row(
+                    ui,
+                    "Prefer Bangla (+ English)",
+                    "Expects Bangla with English words mixed in, and prevents Hindi script confusion",
+                    &mut self.settings.prefer_bangla,
+                ) {
+                    self.save_settings();
+                }
+            }
+            between(ui);
             self.hearing_row(ui);
             between(ui);
             if switch_row(
@@ -319,17 +332,26 @@ impl WingmodeApp {
             }
             if self.settings.speak {
                 between(ui);
-                body(
-                    ui,
-                    "The natural voice is made on this computer too. Without it, Wingmode uses a Windows voice.",
-                );
-                ui.add_space(8.0);
-                self.natural_voice_row(ui);
+                if self.bangla_selected() {
+                    body(
+                        ui,
+                        "Made on this computer too. One Bengali voice speaks both Bangla and mixed English words.",
+                    );
+                    ui.add_space(8.0);
+                    self.bangla_voice_row(ui);
+                } else {
+                    body(
+                        ui,
+                        "The natural voice is made on this computer too. Without it, Wingmode uses a Windows voice.",
+                    );
+                    ui.add_space(8.0);
+                    self.natural_voice_row(ui);
+                }
             }
         });
         note(
             ui,
-            "Parakeet TDT 0.6B v3 is by NVIDIA (CC BY 4.0), Supertonic 3 by Supertone (OpenRAIL-M).",
+            "Parakeet TDT 0.6B v3 is by NVIDIA (CC BY 4.0), IndicConformer Bengali by AI4Bharat\n(MIT / Apache 2.0), Supertonic 3 by Supertone (OpenRAIL-M), Indic Tiny TTS Bengali by\n@sulabhkatiyar (CC BY 4.0, Vocos MIT).",
             false,
         );
     }

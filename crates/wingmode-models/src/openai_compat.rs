@@ -15,7 +15,7 @@ use wingmode_core::{
     Error, PlanReply, PlanRequest, Provider, Result, ServiceError, Trouble, Usage,
 };
 
-use crate::catalog::{is_local, is_ollama, points_in_thousandths};
+use crate::catalog::{is_freellmapi, is_local, is_ollama, points_in_thousandths};
 use crate::lines::{Lines, answer};
 
 /// Reasoning counts against the reply's limit, so a model that thinks gets at least this much.
@@ -211,7 +211,7 @@ impl OpenAiCompat {
     /// by its name, so a wrong name means wrong clicks. Ollama needs no asking: it refuses a
     /// model it does not have.
     pub async fn settle(&self) {
-        if !self.local || is_ollama(&self.cfg.base_url) {
+        if !self.local || is_ollama(&self.cfg.base_url) || is_freellmapi(&self.cfg.base_url) {
             return;
         }
         // Whatever goes wrong here goes wrong again with the first request, which says so.
@@ -442,17 +442,23 @@ impl OpenAiCompat {
     }
 
     fn models_request(&self, patience: Duration) -> reqwest::RequestBuilder {
-        let http = self
-            .client
-            .get(format!("{}/models", self.cfg.base_url))
-            .timeout(patience);
+        let url = if is_freellmapi(&self.cfg.base_url) {
+            format!(
+                "{}/models?supports_vision=true&execution_status=ready",
+                self.cfg.base_url
+            )
+        } else {
+            format!("{}/models", self.cfg.base_url)
+        };
+        let http = self.client.get(url).timeout(patience);
         match &self.cfg.api_key {
             Some(key) => http.bearer_auth(key),
             None => http,
         }
     }
 
-    /// The models the server has, for picking one. Local servers list what is installed.
+    /// The models the server has that can work with Wingmode (chat + vision, excluding
+    /// embeddings, audio, image generation and moderation).
     pub async fn list_models(&self) -> Result<Vec<Served>> {
         self.list_models_within(LIST_PATIENCE).await
     }
@@ -478,16 +484,129 @@ impl OpenAiCompat {
         }
         let v: Value = serde_json::from_str(&text)
             .map_err(|e| Error::Model(format!("the model list is not JSON: {e}")))?;
+        let only_compatible = is_freellmapi(&self.cfg.base_url);
         let mut served: Vec<Served> = v
             .get("data")
             .and_then(Value::as_array)
             .into_iter()
             .flatten()
-            .filter_map(Served::read)
+            .filter_map(|m| {
+                let s = Served::read(m)?;
+                (!only_compatible || is_compatible_model(m, &s.id)).then_some(s)
+            })
             .collect();
         served.sort_unstable_by(|a, b| a.id.cmp(&b.id));
         Ok(served)
     }
+}
+
+/// Keeps only models compatible with Wingmode's chat + screenshot planner. Uses server
+/// metadata when present, and drops clearly non-chat model families by id.
+fn is_compatible_model(m: &Value, id: &str) -> bool {
+    const BAD_KINDS: [&str; 14] = [
+        "embedding",
+        "embeddings",
+        "audio",
+        "speech",
+        "tts",
+        "stt",
+        "transcription",
+        "image",
+        "image_generation",
+        "video",
+        "moderation",
+        "rerank",
+        "reranker",
+        "realtime",
+    ];
+    for field in ["type", "task", "mode"] {
+        if let Some(s) = m.get(field).and_then(Value::as_str)
+            && BAD_KINDS.contains(&s.to_ascii_lowercase().as_str())
+        {
+            return false;
+        }
+    }
+    if m.get("supports_vision").and_then(Value::as_bool) == Some(false) {
+        return false;
+    }
+    if let Some(caps) = m.get("capabilities").and_then(Value::as_object)
+        && (caps.get("vision").and_then(Value::as_bool) == Some(false)
+            || caps.get("chat").and_then(Value::as_bool) == Some(false))
+    {
+        return false;
+    }
+    if let Some(status) = m.get("execution_status").and_then(Value::as_str)
+        && !status.eq_ignore_ascii_case("ready")
+    {
+        return false;
+    }
+    let has_modality = |arr: &Value, wanted: &str| {
+        let Some(items) = arr.as_array() else {
+            return true;
+        };
+        if items.is_empty() {
+            return true;
+        }
+        items
+            .iter()
+            .any(|v| v.as_str().is_some_and(|s| s.eq_ignore_ascii_case(wanted)))
+    };
+    if let Some(arch) = m.get("architecture") {
+        if let Some(input) = arch.get("input_modalities")
+            && !has_modality(input, "image")
+        {
+            return false;
+        }
+        if let Some(output) = arch.get("output_modalities")
+            && !has_modality(output, "text")
+        {
+            return false;
+        }
+    }
+    if let Some(input) = m.get("input_modalities")
+        && !has_modality(input, "image")
+    {
+        return false;
+    }
+    if let Some(output) = m.get("output_modalities")
+        && !has_modality(output, "text")
+    {
+        return false;
+    }
+
+    let lower = id.to_ascii_lowercase();
+    const BAD_IDS: [&str; 29] = [
+        "embed",
+        "bge-",
+        "e5-",
+        "gte-",
+        "whisper",
+        "tts",
+        "kokoro",
+        "piper",
+        "bark",
+        "parakeet",
+        "orpheus",
+        "playai",
+        "transcribe",
+        "realtime",
+        "audio-preview",
+        "dall-e",
+        "imagen",
+        "flux",
+        "sdxl",
+        "stable-diffusion",
+        "midjourney",
+        "recraft",
+        "ideogram",
+        "rerank",
+        "moderation",
+        "safeguard",
+        "prompt-guard",
+        "llama-guard",
+        "classifier",
+    ];
+    !BAD_IDS.iter().any(|bad| lower.contains(bad))
 }
 
 /// An error with its causes: "error sending request" alone says nothing.

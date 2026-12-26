@@ -183,12 +183,26 @@ fn input() -> Check {
 }
 
 fn voice() -> Check {
-    use wingmode_voice::model::{PARAKEET, VOICE, pack_installed};
+    use wingmode_voice::model::{BANGLA_STT, BANGLA_VOICE, VOICE, active, pack_installed};
     const NAME: &str = "Voice";
-    let (hears, speaks) = (
-        pack_installed(&PARAKEET).is_some(),
-        pack_installed(&VOICE).is_some(),
-    );
+    let active = active();
+    let is_bn = active.name == BANGLA_STT.name;
+    let hears = pack_installed(active).is_some();
+    if is_bn {
+        let speaks = pack_installed(&BANGLA_VOICE).is_some();
+        return match (hears, speaks) {
+            (true, true) => Check::good(
+                NAME,
+                "hears Bangla and English speech and answers with the Bengali voice",
+            ),
+            (true, false) => Check::good(
+                NAME,
+                "hears Bangla and English speech; Bengali voice is not downloaded",
+            ),
+            (false, _) => Check::note(NAME, "speech to text is not installed; typing works"),
+        };
+    }
+    let speaks = pack_installed(&VOICE).is_some();
     match (hears, speaks) {
         (true, true) => Check::good(NAME, "hears you and answers with the natural voice"),
         (true, false) => Check::good(NAME, "hears you and answers with a Windows voice"),

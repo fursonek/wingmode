@@ -171,7 +171,7 @@ impl WingmodeApp {
                 AeroEvent::Escape => {
                     if self.hold.is_some() {
                         self.answer(HoldAnswer::Cancel);
-                    } else if self.voice.listening() {
+                    } else if self.voice.busy() {
                         self.cancel_listening();
                     } else if self.flying() {
                         self.stop_flight();
@@ -187,6 +187,7 @@ impl WingmodeApp {
                 AeroEvent::HistoryDown => self.recall_task(false),
                 AeroEvent::ToggleMic => {
                     self.typing = false;
+                    self.let_go_of_keys();
                     self.toggle_voice(ctx);
                 }
                 AeroEvent::FocusChanged(focused) => {
@@ -208,6 +209,7 @@ impl WingmodeApp {
             IslandHit::Keyboard | IslandHit::Input => self.open_typing(),
             IslandHit::Mic => {
                 self.typing = false;
+                self.let_go_of_keys();
                 self.toggle_voice(ctx);
             }
             IslandHit::Mode => {
@@ -320,7 +322,7 @@ impl WingmodeApp {
                 _ => false,
             };
             if still
-                && model::installed().is_some()
+                && model::pack_installed(self.selected_stt_pack()).is_some()
                 && self.begin_listening(ctx, p)
                 && p == Purpose::Follow
             {
