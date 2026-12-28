@@ -437,6 +437,15 @@ unsafe extern "system" fn on_foreground(
 
 const HOTKEY_ID: i32 = 0x574D;
 
+/// Keeps a long download or unpack from crowding the window on its own thread.
+pub fn lower_this_thread() {
+    use windows::Win32::System::Threading::{
+        GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL,
+    };
+    // SAFETY: the pseudo-handle names the calling thread and is not owned or closed.
+    let _ = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL) };
+}
+
 /// Registers `keys` for the calling thread.
 fn register(keys: Keys) -> bool {
     // SAFETY: the hotkey belongs to this thread, which pumps its messages.

@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use egui::{Align, CornerRadius, Layout, vec2};
 use wingmode_voice::model;
@@ -208,11 +208,20 @@ fn install(ctx: &egui::Context, pack: model::Pack) -> Install {
     );
     let ctx = ctx.clone();
     std::thread::spawn(move || {
+        crate::win::lower_this_thread();
+        let mut last_paint = Instant::now() - Duration::from_millis(200);
         let r = model::install_pack(
             &pack,
             |d, t| {
                 done.store(d, Ordering::Relaxed);
                 total.store(t, Ordering::Relaxed);
+                // Wake the window only when the bytes actually moved, and no more than a few
+                // times a second: the old fixed 10 Hz poll re-rendered the whole page even when
+                // the download was done.
+                if last_paint.elapsed() >= Duration::from_millis(150) {
+                    last_paint = Instant::now();
+                    ctx.request_repaint();
+                }
             },
             &cancel,
         )
@@ -223,14 +232,11 @@ fn install(ctx: &egui::Context, pack: model::Pack) -> Install {
     i
 }
 
-/// A thin progress rail, ice on the track.
+/// A thin progress rail, ice on the track. Drawn straight from the bytes on disk: an animated
+/// value asks for a frame every time it moves, which pins the window while a download runs.
 fn progress(ui: &mut egui::Ui, frac: f32) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 6.0), egui::Sense::hover());
-    let shown = ui.ctx().animate_value_with_time(
-        egui::Id::unique("voice-progress"),
-        frac.clamp(0.0, 1.0),
-        motion(0.25),
-    );
+    let shown = frac.clamp(0.0, 1.0);
     let p = ui.painter();
     p.rect_filled(rect, CornerRadius::same(3), SURFACE_300);
     let mut fill = rect;

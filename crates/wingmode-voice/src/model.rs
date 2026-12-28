@@ -30,10 +30,11 @@ pub struct Pack {
 pub const PARAKEET: Pack = Pack {
     name: "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8",
     url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2",
-    bytes: 488_251_891,
-    sha256: "a2bc508667e1016024d4a335627c1f3d866a0b9e70a2279fed299b18e756e3d1",
+    bytes: 488_140_948,
+    sha256: "45894326b0394a80b928be7f80dad937e94275acd0ebbd8de356c95f4d539f9d",
     files: &[
         "encoder.int8.onnx",
+        "encoder.int8.weights",
         "decoder.int8.onnx",
         "joiner.int8.onnx",
         "tokens.txt",
@@ -191,9 +192,12 @@ pub fn uninstall_pack(pack: &Pack) -> Result<()> {
     }
 }
 
+/// What a cancelled download reports, so the window can tell it from a failure.
+pub const CANCELLED: &str = "Download cancelled.";
+
 fn failed(e: &io::Error, cancel: &AtomicBool) -> crate::VoiceError {
     if cancel.load(Ordering::Relaxed) {
-        err("Download cancelled.")
+        err(CANCELLED)
     } else {
         err(format!("Download failed: {e}"))
     }
@@ -209,12 +213,38 @@ fn fetch(url: &str, from: u64) -> io::Result<Box<dyn Read>> {
     if from > 0 {
         req = req.header("Range", format!("bytes={from}-"));
     }
-    let resp = req.call().map_err(io::Error::other)?;
+    let resp = req.call().map_err(|e| match e {
+        ureq::Error::StatusCode(416) => io::Error::new(
+            io::ErrorKind::InvalidData,
+            "the model file on the server has changed. Update Wingmode and try again",
+        ),
+        ureq::Error::StatusCode(code) if refuses(code) => io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("the server refused the download (HTTP {code})"),
+        ),
+        e => io::Error::other(e),
+    })?;
     if from > 0 && resp.status() != 206 {
-        return Err(io::Error::other("the server cannot resume a download"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "the server cannot resume a download",
+        ));
     }
     let body = resp.into_body().into_with_config().limit(u64::MAX);
     Ok(Box::new(body.reader()))
+}
+
+/// A "no" from the server that trying again will not fix.
+fn refuses(code: u16) -> bool {
+    (400..500).contains(&code) && code != 408 && code != 429
+}
+
+/// Whether a broken connection is worth picking up again.
+fn worth_retrying(e: &io::Error) -> bool {
+    !matches!(
+        e.kind(),
+        io::ErrorKind::InvalidData | io::ErrorKind::InvalidInput
+    )
 }
 
 /// How many times a broken connection is picked up again without a byte arriving in between.
@@ -240,6 +270,9 @@ where
     O: FnMut(u64) -> io::Result<Box<dyn Read>>,
 {
     fn try_read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if self.done >= self.total && self.body.is_none() {
+            return Ok(0);
+        }
         let body = match &mut self.body {
             Some(b) => b,
             none => none.insert((self.open)(self.done)?),
@@ -250,6 +283,20 @@ where
             }
             n => Ok(n),
         }
+    }
+
+    /// Sleeps before another try, waking early if the person cancels. False if they did.
+    fn back_off(&self, wait: Duration) -> bool {
+        let mut left = wait;
+        while !left.is_zero() {
+            if self.cancel.load(Ordering::Relaxed) {
+                return false;
+            }
+            let step = left.min(Duration::from_millis(50));
+            std::thread::sleep(step);
+            left -= step;
+        }
+        !self.cancel.load(Ordering::Relaxed)
     }
 }
 
@@ -274,13 +321,15 @@ where
                     (self.progress)(self.done, self.total.max(self.done));
                     return Ok(n);
                 }
-                Err(e) if self.retries == 0 => return Err(e),
+                Err(e) if self.retries == 0 || !worth_retrying(&e) => return Err(e),
                 Err(e) => {
                     tracing::warn!("download broke at {} bytes: {e}", self.done);
                     self.body = None;
                     let tried = RETRIES - self.retries;
                     self.retries -= 1;
-                    std::thread::sleep(WAIT * 2u32.pow(tried));
+                    if !self.back_off(WAIT * 2u32.pow(tried)) {
+                        return Err(io::ErrorKind::ConnectionAborted.into());
+                    }
                 }
             }
         }
@@ -348,6 +397,40 @@ mod tests {
         let mut r = download(open, 10, &mut noop, &cancel);
         assert_eq!(r.read(&mut [0; 4]).unwrap_err().to_string(), "no route");
         assert_eq!(calls, RETRIES + 1);
+    }
+
+    #[test]
+    fn a_refused_download_is_not_tried_again() {
+        let cancel = AtomicBool::new(false);
+        let mut noop = |_: u64, _: u64| {};
+        let mut calls = 0;
+        let open = |_: u64| {
+            calls += 1;
+            Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "the model file changed",
+            ))
+        };
+        let mut r = download(open, 10, &mut noop, &cancel);
+        let e = r.read(&mut [0; 4]).unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::InvalidData);
+        assert_eq!(calls, 1);
+    }
+
+    #[test]
+    fn cancelling_during_a_wait_ends_the_download() {
+        let cancel = AtomicBool::new(false);
+        let mut noop = |_: u64, _: u64| {};
+        let mut calls = 0;
+        let open = |_: u64| {
+            calls += 1;
+            cancel.store(true, Ordering::Relaxed);
+            Err(io::Error::other("no route"))
+        };
+        let mut r = download(open, 10, &mut noop, &cancel);
+        let e = r.read(&mut [0; 4]).unwrap_err();
+        assert_eq!(calls, 1);
+        assert_eq!(failed(&e, &cancel).to_string(), CANCELLED);
     }
 
     #[test]

@@ -429,6 +429,7 @@ impl WingmodeApp {
                     let words = format!("Voice is ready: press {}", self.shortcut.label());
                     self.notify(Tone::Ice, words, now + 6.0);
                 }
+                Err(e) if e == model::CANCELLED => {}
                 Err(e) => self.voice.error = Some(e),
             }
         }
@@ -441,11 +442,9 @@ impl WingmodeApp {
             self.voice.speech_install = None;
             match result {
                 Ok(_) => self.speech.warm(),
+                Err(e) if e == model::CANCELLED => {}
                 Err(e) => self.voice.speech_error = Some(e),
             }
-        }
-        if self.voice.install.is_some() || self.voice.speech_install.is_some() {
-            ctx.request_repaint_after(Duration::from_millis(100));
         }
     }
 
