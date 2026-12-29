@@ -3,6 +3,12 @@
 Wingmode follows [semantic versioning](https://semver.org). Until 1.0 a minor version may change
 settings or the command line; the notes say when it does.
 
+## Unreleased
+
+**Models**
+- Claude plan: fly on a Claude subscription through the Claude Code signed in on this computer,
+  without an API key. On the command line it is `claude-code`.
+
 ## 0.2.0
 
 **Models**

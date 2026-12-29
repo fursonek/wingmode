@@ -104,6 +104,7 @@ date, open an issue.</sub>
 | Service | Models offered | Price per million tokens, in and out |
 |---|---|---|
 | Claude | Haiku 5.5, Sonnet 5.6, Opus 5.6 | from $0.10 and $0.50 |
+| Claude plan | The newest Haiku, Sonnet and Opus | nothing extra: it counts against your plan |
 | OpenAI | GPT-6 Luna, GPT-6.1 Terra, GPT-6.2 Sol | from $0.10 and $0.50 |
 | Gemini | 3.5 Flash-Lite, 3.8 Flash, 4 Hydrogen | from $0.30 and $2.50 |
 | OpenRouter | Any model that can see pictures | the service's own |
@@ -111,6 +112,16 @@ date, open an issue.</sub>
 
 You can type the id of any other model too. The Island shows what each task has cost, and you can
 set an amount at which it stops. On Claude Haiku 5.5 a step costs a few hundredths of a cent.
+
+### Your Claude subscription
+
+Pick **Claude plan** on the Model page, or run `wingmode config set provider claude-code`. No API
+key is needed. You need [Claude Code](https://claude.com/claude-code) from its Windows installer,
+signed in to your plan: `claude auth login`.
+
+Wingmode starts that `claude` with no tools, writes the question to it and reads the answer. It
+never sees your sign-in, and it refuses to go on if Claude Code would use an API key. Steps count
+against the limits of your plan. The cost limit of a flight does not apply, the step limit does.
 
 ### A model on your own computer
 

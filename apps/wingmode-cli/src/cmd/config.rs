@@ -5,8 +5,8 @@ use std::process::ExitCode;
 use anyhow::{Context, bail, ensure};
 use clap::Subcommand;
 use wingmode_config::settings::{MAX_STEPS, WAIT_SECS};
-use wingmode_config::{Secret, Settings, paths};
-use wingmode_models::Setup;
+use wingmode_config::{Settings, paths};
+use wingmode_models::{PROVIDERS, Setup, catalog};
 
 use crate::term::{ice, muted, volt};
 
@@ -56,12 +56,11 @@ fn set(s: &mut Settings, name: &str, value: &str) -> anyhow::Result<()> {
     let value = value.trim();
     match name.to_ascii_lowercase().replace('_', "-").as_str() {
         "provider" => {
-            s.provider = Secret::from_word(value)
+            s.provider = catalog::id_from_word(value)
                 .with_context(|| {
-                    let ids: Vec<&str> = Secret::ALL.iter().map(|s| s.name()).collect();
+                    let ids: Vec<&str> = PROVIDERS.iter().map(|p| p.id).collect();
                     format!("use one of {}, not `{value}`", ids.join(", "))
                 })?
-                .name()
                 .into();
         }
         "model" => s.set_model(if value == "default" { "" } else { value }),

@@ -4,7 +4,8 @@
 //! address, `WINGMODE_MODEL` and `WINGMODE_EFFORT` the model and its effort,
 //! `WINGMODE_TIMEOUT_SECS` how long to wait for an answer. Keys come from
 //! `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` or `ant auth login` for Claude, from
-//! `WINGMODE_API_KEY` for the others, then from the credential store.
+//! `WINGMODE_API_KEY` for the others, then from the credential store. A Claude subscription has
+//! none: Claude Code is signed in to it.
 
 use std::time::Duration;
 
@@ -15,6 +16,7 @@ use wingmode_core::{
 
 use crate::anthropic::{self, Claude, ClaudeConfig, env_credential};
 use crate::catalog::{self, PROVIDERS, ProviderInfo};
+use crate::claude_code::ClaudeCode;
 use crate::openai_compat::{OpenAiCompat, OpenAiCompatConfig, host_name};
 
 /// Where the key came from.
@@ -90,8 +92,8 @@ impl Setup {
         let mut settings = settings.clone();
         if let Some(p) = get("WINGMODE_PROVIDER") {
             let word = p.trim().to_ascii_lowercase();
-            let id = match Secret::from_word(&word) {
-                Some(s) => s.name(),
+            let id = match catalog::id_from_word(&word) {
+                Some(id) => id,
                 None => {
                     let ids: Vec<&str> = PROVIDERS.iter().map(|p| p.id).collect();
                     return Err(Error::Other(format!(
@@ -131,7 +133,8 @@ impl Setup {
         let is_claude = info.is_some_and(|p| p.id == "claude");
         // A key goes only to the service it was stored for, never to an address of one's own.
         let stored = || info.and_then(|p| Secret::from_word(p.id)).and_then(stored);
-        let env_key = get("WINGMODE_API_KEY").filter(|_| !is_claude);
+        let is_subscription = info.is_some_and(|p| p.id == "claude-code");
+        let env_key = get("WINGMODE_API_KEY").filter(|_| !is_claude && !is_subscription);
         let (key, key_from) = match env_key {
             Some(k) => (Some(k.trim().to_string()), KeyFrom::Environment),
             None => match stored() {
@@ -161,6 +164,11 @@ impl Setup {
         self.provider.is_some_and(|p| p.id == "claude")
     }
 
+    /// Claude through the signed-in Claude Code, on the person's plan.
+    pub fn is_subscription(&self) -> bool {
+        self.provider.is_some_and(|p| p.id == "claude-code")
+    }
+
     /// The model runs on this computer or the home network: nothing leaves for the internet.
     pub fn is_local(&self) -> bool {
         !self.is_claude() && catalog::is_local(&self.base_url)
@@ -174,6 +182,8 @@ impl Setup {
                 .ok()
                 .filter(|u| !u.trim().is_empty())
                 .map_or_else(|| "api.anthropic.com".into(), |u| host_name(&u))
+        } else if self.is_subscription() {
+            "api.anthropic.com".into()
         } else {
             host_name(&self.base_url)
         }
@@ -181,7 +191,7 @@ impl Setup {
 
     /// How long to wait for an answer when nobody has set it.
     pub fn usual_wait(&self) -> Duration {
-        if self.is_claude() {
+        if self.is_claude() || self.is_subscription() {
             anthropic::PATIENCE
         } else if self.is_local() {
             // The model may first have to be read from the disk.
@@ -193,12 +203,16 @@ impl Setup {
 
     /// What the model charges, if Wingmode knows.
     pub fn price(&self) -> Option<Price> {
+        // A plan is not paid by the token.
+        if self.is_subscription() {
+            return None;
+        }
         catalog::price_of(&self.model)
     }
 
     /// Everything is there to ask the model, as far as one can tell without asking.
     pub fn is_ready(&self) -> bool {
-        self.key_from != KeyFrom::Nowhere || self.is_local()
+        self.key_from != KeyFrom::Nowhere || self.is_local() || self.is_subscription()
     }
 
     /// Sets up the client. Fails when the settings forbid the address or a key is missing.
@@ -215,6 +229,13 @@ impl Setup {
             cfg.api_key = self.key.clone();
             cfg.timeout = timeout;
             return Ok(AnyProvider::Claude(Claude::new(cfg)?));
+        }
+        if self.is_subscription() {
+            return Ok(AnyProvider::ClaudeCode(ClaudeCode::new(
+                self.model.clone(),
+                self.effort.clone(),
+                timeout,
+            )));
         }
         if !self.is_ready() {
             let page = self.provider.map_or("", |p| p.key_page);
@@ -246,6 +267,7 @@ impl Setup {
 /// returns `impl Future`.
 pub enum AnyProvider {
     Claude(Claude),
+    ClaudeCode(ClaudeCode),
     OpenAiCompat(OpenAiCompat),
 }
 
@@ -253,6 +275,7 @@ impl AnyProvider {
     pub fn model(&self) -> &str {
         match self {
             Self::Claude(p) => p.model(),
+            Self::ClaudeCode(p) => p.model(),
             Self::OpenAiCompat(p) => p.model(),
         }
     }
@@ -262,6 +285,7 @@ impl AnyProvider {
     pub async fn check_credentials(&self) -> Result<()> {
         match self {
             Self::Claude(p) => p.check_credentials().await,
+            Self::ClaudeCode(p) => p.check_credentials().await,
             Self::OpenAiCompat(p) => {
                 p.settle().await;
                 Ok(())
@@ -273,6 +297,7 @@ impl AnyProvider {
     pub async fn test_key(&self) -> Result<()> {
         match self {
             Self::Claude(p) => p.test_key().await,
+            Self::ClaudeCode(p) => p.test_key().await,
             Self::OpenAiCompat(p) => {
                 p.settle().await;
                 p.test_key().await
@@ -285,17 +310,22 @@ impl Provider for AnyProvider {
     fn points_in_thousandths(&self) -> bool {
         match self {
             Self::Claude(p) => p.points_in_thousandths(),
+            Self::ClaudeCode(p) => p.points_in_thousandths(),
             Self::OpenAiCompat(p) => p.points_in_thousandths(),
         }
     }
 
     fn warm(&self) -> impl Future<Output = ()> + Send + 'static {
-        let (claude, other) = match self {
-            Self::Claude(p) => (Some(p.warm()), None),
-            Self::OpenAiCompat(p) => (None, Some(p.warm())),
+        let (claude, code, other) = match self {
+            Self::Claude(p) => (Some(p.warm()), None, None),
+            Self::ClaudeCode(p) => (None, Some(p.warm()), None),
+            Self::OpenAiCompat(p) => (None, None, Some(p.warm())),
         };
         async move {
             if let Some(w) = claude {
+                w.await;
+            }
+            if let Some(w) = code {
                 w.await;
             }
             if let Some(w) = other {
@@ -307,6 +337,7 @@ impl Provider for AnyProvider {
     async fn plan(&self, req: &PlanRequest) -> Result<PlanReply> {
         match self {
             Self::Claude(p) => p.plan(req).await,
+            Self::ClaudeCode(p) => p.plan(req).await,
             Self::OpenAiCompat(p) => p.plan(req).await,
         }
     }
@@ -318,6 +349,7 @@ impl Provider for AnyProvider {
     ) -> Result<PlanReply> {
         match self {
             Self::Claude(p) => p.plan_streaming(req, on_line).await,
+            Self::ClaudeCode(p) => p.plan_streaming(req, on_line).await,
             Self::OpenAiCompat(p) => p.plan_streaming(req, on_line).await,
         }
     }
@@ -327,7 +359,7 @@ impl Provider for AnyProvider {
 mod tests {
     use super::*;
 
-    /// Every provider has a stored key called `<provider>-key`.
+    /// Every provider that takes a key has a stored one called `<provider>-key`.
     fn setup(settings: &Settings, env: &[(&str, &str)]) -> Result<Setup> {
         Setup::resolve(
             settings,
@@ -351,11 +383,28 @@ mod tests {
     fn each_provider_gets_its_own_key_and_address() {
         for p in &PROVIDERS {
             let s = setup(&on(p.id), &[]).unwrap();
-            assert_eq!(s.key.as_deref(), Some(format!("{}-key", p.id).as_str()));
+            let key = (p.id != "claude-code").then(|| format!("{}-key", p.id));
+            assert_eq!(s.key, key);
             assert_eq!(s.base_url, p.base_url);
             assert_eq!(s.model, p.default_model());
             assert_eq!(s.is_local(), p.id == "local");
         }
+    }
+
+    #[test]
+    fn a_subscription_needs_no_key_and_has_no_price() {
+        let env = [
+            ("WINGMODE_PROVIDER", "Claude-Code"),
+            ("WINGMODE_API_KEY", "k"),
+            ("WINGMODE_MODEL", "claude-haiku-5-5"),
+        ];
+        let mut s = setup(&on("openai"), &env).unwrap();
+        assert!(s.is_subscription() && !s.is_claude() && !s.is_local());
+        assert!(s.is_ready());
+        assert_eq!((&s.key, s.price()), (&None, None));
+        assert!(matches!(s.connect(), Ok(AnyProvider::ClaudeCode(_))));
+        s.local_only = true;
+        assert!(s.connect().is_err());
     }
 
     #[test]
@@ -404,7 +453,12 @@ mod tests {
     #[test]
     fn the_wait_is_set_or_goes_by_the_service() {
         let secs = |s: &Setup| s.wait.unwrap_or_else(|| s.usual_wait()).as_secs();
-        for (provider, usual) in [("claude", 90), ("openai", 45), ("local", 180)] {
+        for (provider, usual) in [
+            ("claude", 90),
+            ("claude-code", 90),
+            ("openai", 45),
+            ("local", 180),
+        ] {
             let mut settings = on(provider);
             assert_eq!(secs(&setup(&settings, &[]).unwrap()), usual);
             settings.model_wait_secs = 400;

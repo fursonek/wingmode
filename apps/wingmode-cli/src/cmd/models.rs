@@ -50,7 +50,11 @@ pub fn run() -> anyhow::Result<ExitCode> {
                 "  {mark} {:<30} {:<26} {}",
                 m.id,
                 m.note,
-                muted(&cost(m.price))
+                muted(&if p.id == "claude-code" {
+                    "in your Claude plan".into()
+                } else {
+                    cost(m.price)
+                })
             );
         }
     }
