@@ -60,8 +60,9 @@ your own click or key press. These rules are code, not a request to the model:
   appeared. A model, a web page, a voice from a video or another program cannot make one.
 - **The card says what the yes does.** The line on top is Wingmode's own and names the exact click
   or keys, whatever the model wrote in the question.
-- **<kbd>Esc</kbd> twice takes the controls back**, anywhere, at any moment. Moving the mouse does
-  not disturb it.
+- **<kbd>Esc</kbd> twice takes the controls back**, anywhere, at any moment.
+- **Touching the mouse or keyboard pauses it.** It lets go and asks whether to go on. Only your
+  own click or key press says yes, and it looks at the screen again before it does anything.
 - **Some things stay closed.** Password managers and everything on your own list are never read or
   touched, and are blacked out before a screenshot leaves the PC. You can also keep a task inside
   one app.

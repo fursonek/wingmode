@@ -9,6 +9,9 @@ settings or the command line; the notes say when it does.
 - Claude plan: fly on a Claude subscription through the Claude Code signed in on this computer,
   without an API key. On the command line it is `claude-code`.
 
+**Safety**
+- Touching the mouse or keyboard pauses a flight. It goes on only after your own yes.
+
 ## 0.2.0
 
 **Models**

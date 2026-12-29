@@ -79,6 +79,11 @@ impl Watch {
         }
     }
 
+    /// Whether the person used the mouse or the keyboard.
+    pub fn touched(&self) -> bool {
+        self.0.as_ref().is_some_and(|h| h.touched())
+    }
+
     /// Forgets input that was not a takeover, such as answering a hold.
     pub fn reset(&self) {
         if let Some(h) = &self.0 {
@@ -127,6 +132,9 @@ impl Watch {
         Self
     }
     pub fn taken(&self) -> bool {
+        false
+    }
+    pub fn touched(&self) -> bool {
         false
     }
     pub fn reset(&self) {}

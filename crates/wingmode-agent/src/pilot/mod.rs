@@ -311,6 +311,9 @@ pub trait Operator {
     fn confirm(&mut self, req: &ReviewRequest) -> Option<PhysicalApproval>;
     /// Polled before every action.
     fn stop_requested(&mut self) -> bool;
+    /// Whether the person used the mouse or the keyboard, which pauses the flight. Answering
+    /// [`confirm`](Self::confirm) clears it.
+    fn touched(&mut self) -> bool;
     fn event(&mut self, ev: FlightEvent<'_>);
 }
 

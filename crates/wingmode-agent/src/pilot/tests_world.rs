@@ -306,6 +306,9 @@ impl Operator for Person {
     fn stop_requested(&mut self) -> bool {
         false
     }
+    fn touched(&mut self) -> bool {
+        false
+    }
     fn event(&mut self, ev: FlightEvent<'_>) {
         match ev {
             FlightEvent::Skipped { why, .. } => self.refused.push(why.to_string()),

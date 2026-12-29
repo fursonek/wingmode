@@ -182,6 +182,29 @@ impl<'a, T: UiTree, I: Injector, O: Operator> Cockpit<'a, T, I, O> {
         Ok(Flow::End(Outcome::Declined))
     }
 
+    /// The person used the mouse or the keyboard: lets go of everything and waits until they
+    /// say to go on. Then the plan is out of date, because they may have changed anything.
+    fn paused(&mut self, a: &Action) -> Result<Flow> {
+        self.input.release_all()?;
+        self.op.event(FlightEvent::Skipped {
+            action: a,
+            why: "paused: you used the mouse or keyboard",
+        });
+        if self
+            .op
+            .confirm(&wingmode_safety::ReviewRequest::go_on())
+            .is_none()
+            || self.op.stop_requested()
+        {
+            return self.stopped();
+        }
+        self.history.push(format!(
+            "{a}  # interrupted: the person used the mouse or keyboard, then let you go on. Part of it may have happened"
+        ));
+        self.history.push(REST_DROPPED.into());
+        Ok(Flow::Look)
+    }
+
     /// Runs one action line through the gate and the injector.
     pub async fn run(&mut self, a: &Action, seen: &mut Seen) -> Result<Flow> {
         if self.op.stop_requested() {
@@ -282,6 +305,9 @@ impl<'a, T: UiTree, I: Injector, O: Operator> Cockpit<'a, T, I, O> {
     /// Calls a tool of another program and puts what it returned into the history. The reply
     /// ends there: what follows was written without knowing the result.
     async fn use_tool(&mut self, a: &Action, name: &str, args: &str) -> Result<Flow> {
+        if self.op.touched() {
+            return self.paused(a);
+        }
         let Some(tools) = self.opts.tools.clone() else {
             return self.skip(a, "there are no tools: use the screen");
         };
@@ -408,6 +434,9 @@ impl<'a, T: UiTree, I: Injector, O: Operator> Cockpit<'a, T, I, O> {
     }
 
     fn input_action(&mut self, a: &Action, seen: &mut Seen) -> Result<Flow> {
+        if self.op.touched() {
+            return self.paused(a);
+        }
         // `focus "brave"`: no title has it, but an app does. Bring that app's front window.
         // Rewritten before the gate, so the permit covers the action that really runs; and a
         // private window is left alone before its title is put anywhere.
@@ -567,6 +596,8 @@ impl<'a, T: UiTree, I: Injector, O: Operator> Cockpit<'a, T, I, O> {
                 Ok(Flow::Look)
             }
             Err(e @ (Error::Other(_) | Error::Stale(_))) => self.skip(a, &e.to_string()),
+            // The injector stops early at a touch too.
+            Err(_) if self.op.touched() && !self.op.stop_requested() => self.paused(a),
             Err(e) => {
                 let why = e.to_string();
                 self.op.event(FlightEvent::Skipped {

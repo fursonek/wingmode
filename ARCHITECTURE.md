@@ -86,7 +86,8 @@ on your list. Their controls are not read and they are painted over in screensho
 stand behind the window in front.
 
 **Esc twice** takes the controls back at any moment, and Wingmode lets go of whatever it was
-holding down.
+holding down. Any other touch of the mouse or keyboard pauses the flight: a card asks whether to go
+on, and a yes plans again from a fresh look.
 
 ## The code
 

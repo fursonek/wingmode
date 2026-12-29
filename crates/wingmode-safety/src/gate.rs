@@ -69,6 +69,22 @@ pub struct ReviewRequest {
 }
 
 impl ReviewRequest {
+    /// The question after the person used the mouse or the keyboard. A yes gives no permit: the
+    /// flight looks at the screen again, and every action after that is judged as usual.
+    pub fn go_on() -> Self {
+        let action = Action::Look;
+        Self {
+            class: RiskClass::Safe,
+            question: "You used the mouse or keyboard. Go on with the task?".into(),
+            deed: "Continues from what is on screen now".into(),
+            why: String::new(),
+            secret: false,
+            key: key_of(&action),
+            action,
+            shown: Instant::now(),
+        }
+    }
+
     /// Starts the clock again when the card is actually on screen.
     pub fn mark_shown(&mut self) {
         self.shown = Instant::now();

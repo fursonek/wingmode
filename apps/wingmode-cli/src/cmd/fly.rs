@@ -71,6 +71,10 @@ impl Operator for Terminal {
         self.watch.taken()
     }
 
+    fn touched(&mut self) -> bool {
+        self.watch.touched()
+    }
+
     fn event(&mut self, ev: FlightEvent<'_>) {
         self.log.event(&ev);
         match ev {

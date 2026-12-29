@@ -41,7 +41,8 @@ on it. The rules that matter are in code, outside the model's reach:
   by itself.
 
 **Losing the controls.** Esc twice stops Wingmode, and it lets go of every key and button it
-holds. An overlay shows who has control.
+holds. Any other use of the mouse or keyboard pauses it until the person says to go on; the first
+second after they start a task or answer a card does not count. An overlay shows who has control.
 
 **A stolen key.** Keys are kept in the Windows Credential Manager, not in a file. Each service
 has its own, so a key is never sent to another service. `wingmode doctor` prints where data

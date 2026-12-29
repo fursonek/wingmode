@@ -46,7 +46,11 @@ impl ScreenSource for FakeScreen {
 }
 
 #[derive(Default)]
-struct Recorder(Vec<String>);
+struct Recorder(
+    Vec<String>,
+    /// Breaks off once at this text, as when the person touches the mouse meanwhile.
+    Option<&'static str>,
+);
 
 impl Injector for Recorder {
     fn pointer_move(&mut self, to: Point, _: Motion) -> Result<()> {
@@ -71,6 +75,13 @@ impl Injector for Recorder {
         Ok(())
     }
     fn type_text(&mut self, t: &str) -> Result<()> {
+        if self.1.is_some_and(|b| b == t) {
+            self.1 = None;
+            self.0.push("broke off".into());
+            return Err(wingmode_core::Error::Input(
+                "you used the mouse or keyboard".into(),
+            ));
+        }
         self.0.push(format!("type {t}"));
         Ok(())
     }
@@ -120,6 +131,8 @@ struct Op {
     answer: bool,
     asked: Vec<String>,
     waypoints: Vec<String>,
+    /// The person touches the mouse when this many more looks found nothing.
+    touch_in: Option<u32>,
 }
 
 impl Op {
@@ -128,6 +141,7 @@ impl Op {
             answer,
             asked: vec![],
             waypoints: vec![],
+            touch_in: None,
         }
     }
 }
@@ -136,6 +150,7 @@ impl Operator for Op {
     fn confirm(&mut self, req: &ReviewRequest) -> Option<PhysicalApproval> {
         self.asked
             .push(format!("{} {}", req.class.as_str(), req.question));
+        self.touch_in = self.touch_in.filter(|n| *n > 0);
         if !self.answer {
             return None;
         }
@@ -143,6 +158,16 @@ impl Operator for Op {
     }
     fn stop_requested(&mut self) -> bool {
         false
+    }
+    fn touched(&mut self) -> bool {
+        match &mut self.touch_in {
+            None => false,
+            Some(0) => true,
+            Some(n) => {
+                *n -= 1;
+                false
+            }
+        }
     }
     fn event(&mut self, ev: FlightEvent<'_>) {
         if let FlightEvent::Waypoint { n, text } = ev {
@@ -221,6 +246,59 @@ async fn declining_stops_before_the_action() {
     .unwrap();
     assert_eq!(r.outcome, Outcome::Declined);
     assert_eq!(input.0, ["key win+r", "type notepad", "release_all"]);
+}
+
+const GO_ON: &str = "safe You used the mouse or keyboard. Go on with the task?";
+
+/// One flight in which the person touches the mouse after `looks`, and the text at which the
+/// typing breaks off because of it.
+async fn touched(
+    answer: bool,
+    looks: u32,
+    breaks: Option<&'static str>,
+) -> (Outcome, Vec<String>, Vec<String>) {
+    let (mut screen, mut input, mut op) = (
+        FakeScreen::new(1920, 1080, (0, 0)),
+        Recorder(vec![], breaks),
+        Op::new(answer),
+    );
+    op.touch_in = Some(looks);
+    let r = fly(
+        &mut screen,
+        &mut NoTree,
+        &mut input,
+        &Scripted::new(&["key win+r\ntype \"notepad\"\nkey enter", STEP2]),
+        &mut op,
+        &opts(true),
+    )
+    .await
+    .unwrap();
+    (r.outcome, input.0, op.asked)
+}
+
+#[tokio::test]
+async fn a_touch_pauses_and_a_yes_plans_again() {
+    // Before the second action: neither it nor the third runs.
+    let (end, did, asked) = touched(true, 1, None).await;
+    assert_eq!(end, Outcome::Done);
+    assert_eq!(did, ["key win+r", "release_all", "type hello"]);
+    assert_eq!(asked, [GO_ON]);
+    // In the middle of it.
+    let (end, did, asked) = touched(true, 2, Some("notepad")).await;
+    assert_eq!(end, Outcome::Done);
+    assert_eq!(did, ["key win+r", "broke off", "release_all", "type hello"]);
+    assert_eq!(asked, [GO_ON]);
+}
+
+#[tokio::test]
+async fn a_touch_without_a_yes_ends_the_flight() {
+    for (looks, breaks) in [(1, None), (2, Some("notepad"))] {
+        let (end, did, asked) = touched(false, looks, breaks).await;
+        assert_eq!(end, Outcome::Stopped);
+        assert_eq!(did.last().unwrap(), "release_all");
+        assert!(!did.iter().any(|d| d.starts_with("type")), "{did:?}");
+        assert_eq!(asked, [GO_ON]);
+    }
 }
 
 #[tokio::test]
@@ -902,6 +980,9 @@ impl Operator for Impatient {
     fn stop_requested(&mut self) -> bool {
         self.0 += 1;
         self.0 > 3
+    }
+    fn touched(&mut self) -> bool {
+        false
     }
     fn event(&mut self, _: FlightEvent<'_>) {}
 }

@@ -202,6 +202,10 @@ impl Operator for AppOperator<'_> {
         self.stop.load(Ordering::SeqCst) || self.taken()
     }
 
+    fn touched(&mut self) -> bool {
+        self.handover.is_some_and(|h| h.touched())
+    }
+
     fn event(&mut self, ev: FlightEvent<'_>) {
         self.log.event(&ev);
         match ev {
