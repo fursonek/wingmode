@@ -63,7 +63,7 @@ fn price(p: Option<Price>) -> String {
 async fn installed(settings: Settings) -> Result<Vec<Served>> {
     match Setup::new(&settings)?.connect()? {
         AnyProvider::OpenAiCompat(p) => p.list_models().await,
-        AnyProvider::Claude(_) => Ok(Vec::new()),
+        AnyProvider::Claude(_) | AnyProvider::ClaudeCode(_) => Ok(Vec::new()),
     }
 }
 
@@ -203,6 +203,8 @@ impl WingmodeApp {
                 }
                 let right = if local {
                     format!("ollama pull {}", m.id)
+                } else if info.id == "claude-code" {
+                    "in your plan".into()
                 } else {
                     price(m.price)
                 };
@@ -332,6 +334,9 @@ impl WingmodeApp {
     /// The key of the chosen service: paste, save, test, remove.
     pub(in crate::app) fn key_section(&mut self, ui: &mut Ui) {
         let info = catalog::provider(&self.settings.provider);
+        if info.id == "claude-code" {
+            return self.subscription_section(ui);
+        }
         let (stored, from_env) = match &self.setup {
             Ok(s) => (
                 s.key.clone().filter(|_| s.key_from == KeyFrom::Stored),
@@ -430,6 +435,29 @@ impl WingmodeApp {
                 }
             },
         );
+    }
+
+    /// A subscription has no key to type: only whether Claude Code is there and signed in.
+    fn subscription_section(&mut self, ui: &mut Ui) {
+        let testing = self.key_test.is_some();
+        setting_row(
+            ui,
+            "Claude Code on this PC",
+            "Uses the plan it is signed in to. No API key",
+            |ui| {
+                let word = if testing { "Testing" } else { "Test" };
+                if small_button(ui, word, ButtonStyle::Secondary)
+                    .on_hover_text("One tiny request, to see that it is signed in and answers")
+                    .clicked()
+                    && !testing
+                {
+                    self.test_key(ui.ctx());
+                }
+            },
+        );
+        if let Some((n, bad)) = &self.key_note {
+            note(ui, n, *bad);
+        }
     }
 }
 

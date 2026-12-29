@@ -1,6 +1,7 @@
 //! The services and models Wingmode offers, with what they charge. Ids and prices were checked
 //! against each service's own pages on 2026-12-21; any other model id can be typed in.
 
+use wingmode_config::Secret;
 use wingmode_core::Price;
 
 /// A model offered by name.
@@ -11,7 +12,7 @@ pub struct ModelInfo {
     pub name: &'static str,
     /// What it is good for.
     pub note: &'static str,
-    /// `None` for models that run on the person's own computer.
+    /// `None` for models that run on the person's own computer or are part of a plan.
     pub price: Option<Price>,
 }
 
@@ -22,7 +23,7 @@ pub struct ProviderInfo {
     pub name: &'static str,
     /// One word for a switch.
     pub seg: &'static str,
-    /// Empty for Claude: its SDK knows the address.
+    /// Empty for Claude: its SDK and Claude Code know the address.
     pub base_url: &'static str,
     /// The first one is the default.
     pub models: &'static [ModelInfo],
@@ -53,7 +54,7 @@ const fn model(
     }
 }
 
-pub const PROVIDERS: [ProviderInfo; 5] = [
+pub const PROVIDERS: [ProviderInfo; 6] = [
     ProviderInfo {
         id: "claude",
         name: "Claude",
@@ -81,6 +82,20 @@ pub const PROVIDERS: [ProviderInfo; 5] = [
         ],
         needs_key: true,
         key_page: "platform.claude.com",
+    },
+    ProviderInfo {
+        id: "claude-code",
+        name: "Claude subscription",
+        seg: "Claude plan",
+        base_url: "",
+        // Claude Code's own names for the newest of each.
+        models: &[
+            model("haiku", "Claude Haiku", "fastest", None),
+            model("sonnet", "Claude Sonnet", "balanced", None),
+            model("opus", "Claude Opus", "most capable", None),
+        ],
+        needs_key: false,
+        key_page: "",
     },
     ProviderInfo {
         id: "openai",
@@ -231,6 +246,15 @@ pub fn provider(id: &str) -> &'static ProviderInfo {
         .iter()
         .find(|p| p.id == id)
         .unwrap_or(&PROVIDERS[0])
+}
+
+/// The id of the provider a person means by `word`.
+pub fn id_from_word(word: &str) -> Option<&'static str> {
+    PROVIDERS
+        .iter()
+        .map(|p| p.id)
+        .find(|id| id.eq_ignore_ascii_case(word))
+        .or_else(|| Secret::from_word(word).map(Secret::name))
 }
 
 /// The name people know a model by, or its id.

@@ -219,6 +219,7 @@ fn model(setup: &Result<Setup>, online: bool) -> Check {
         KeyFrom::Stored => "stored key",
         KeyFrom::Nowhere if s.is_local() => "no key needed",
         KeyFrom::Nowhere => match rt.block_on(provider.check_credentials()) {
+            Ok(()) if s.is_subscription() => "signed in to Claude Code",
             Ok(()) => "signed in with `ant auth login`",
             Err(e) => return Check::bad(NAME, e.to_string()),
         },

@@ -98,7 +98,7 @@ crates/
   wingmode-agent         the flight loop (pilot/), requests without a model (reflex),
                          waiting for the screen (settle), the log and the trace
   wingmode-safety        the rules, the gate, the permit, your own limits
-  wingmode-models        Claude, OpenAI, Gemini, OpenRouter, local servers; prompt; parser
+  wingmode-models        Claude by key or plan, OpenAI, Gemini, OpenRouter, local servers; prompt; parser
   wingmode-capture       the screen (DXGI, with GDI where that is not available)
   wingmode-a11y          the controls (UI Automation)
   wingmode-input         mouse, keys, clipboard, starting apps, noticing your own presses
