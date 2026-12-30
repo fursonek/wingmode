@@ -62,6 +62,16 @@ static STATE: OnceLock<State> = OnceLock::new();
 /// Set by Quit in the tray menu, so closing the window really quits instead of hiding.
 pub static QUITTING: AtomicBool = AtomicBool::new(false);
 
+/// The microphone listens for the wake word.
+static WAKES: AtomicBool = AtomicBool::new(false);
+
+/// Says in the tooltip whether "Hey Wingmode" works now.
+pub fn wakes(on: bool) {
+    if WAKES.swap(on, Ordering::SeqCst) != on {
+        refresh_tip();
+    }
+}
+
 /// Claims this session for this process. `false`: another Wingmode runs and was asked to
 /// show itself.
 pub fn claim_single_instance() -> bool {
@@ -199,7 +209,10 @@ fn icon_data(hwnd: HWND, s: &State) -> NOTIFYICONDATAW {
         hIcon: HICON(s.icon as *mut _),
         ..Default::default()
     };
-    let tip = format!("Wingmode · {}", s.shortcut.label());
+    let mut tip = format!("Wingmode · {}", s.shortcut.label());
+    if WAKES.load(Ordering::SeqCst) {
+        tip.push_str(" · listening for “Hey Wingmode”");
+    }
     write_text(&mut data.szTip, &tip);
     data
 }

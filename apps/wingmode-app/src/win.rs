@@ -6,28 +6,30 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, POINT, RECT, WPARAM};
+use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{
     DWMWA_BORDER_COLOR, DWMWA_CLOAK, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
     DwmExtendFrameIntoClientArea, DwmSetWindowAttribute,
 };
 use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTOPRIMARY, MonitorFromPoint};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
 use windows::Win32::UI::Controls::MARGINS;
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT,
-    KEYEVENTF_KEYUP, RegisterHotKey, SendInput, UnregisterHotKey,
+    KEYEVENTF_KEYUP, RegisterHotKey, SendInput, UnregisterHotKey, VK_ESCAPE,
 };
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    EVENT_SYSTEM_FOREGROUND, GA_ROOT, GetAncestor, GetClassNameW, GetForegroundWindow, GetMessageW,
-    GetSystemMetrics, GetWindowRect, GetWindowThreadProcessId, HWND_TOPMOST, IsIconic, IsWindow,
-    MB_ICONERROR, MB_ICONINFORMATION, MSG, MessageBoxW, PostThreadMessageW, SM_CXSCREEN,
-    SM_CYSCREEN, SW_HIDE, SW_RESTORE, SW_SHOW, SW_SHOWNOACTIVATE, SW_SHOWNORMAL, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetForegroundWindow, SetWindowDisplayAffinity,
-    SetWindowPos, ShowWindow, WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WINEVENT_OUTOFCONTEXT,
-    WINEVENT_SKIPOWNPROCESS, WM_APP, WM_HOTKEY,
+    CallNextHookEx, EVENT_SYSTEM_FOREGROUND, GA_ROOT, GetAncestor, GetClassNameW,
+    GetForegroundWindow, GetMessageW, GetSystemMetrics, GetWindowRect, GetWindowThreadProcessId,
+    HC_ACTION, HWND_TOPMOST, IsIconic, IsWindow, KBDLLHOOKSTRUCT, MB_ICONERROR, MB_ICONINFORMATION,
+    MSG, MessageBoxW, PostThreadMessageW, SM_CXSCREEN, SM_CYSCREEN, SW_HIDE, SW_RESTORE, SW_SHOW,
+    SW_SHOWNOACTIVATE, SW_SHOWNORMAL, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
+    SetForegroundWindow, SetWindowDisplayAffinity, SetWindowPos, SetWindowsHookExW, ShowWindow,
+    UnhookWindowsHookEx, WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WH_KEYBOARD_LL, WINEVENT_OUTOFCONTEXT,
+    WINEVENT_SKIPOWNPROCESS, WM_APP, WM_HOTKEY, WM_KEYDOWN, WM_QUIT, WM_SYSKEYDOWN,
 };
 
 use windows::core::{BOOL, HSTRING, w};
@@ -537,4 +539,111 @@ fn pressed(shared: &Shortcut, repaint: &impl Fn()) {
     let ms = down.elapsed().as_millis().min(u32::MAX as u128) as u32;
     shared.held_ms.store(ms, Ordering::SeqCst);
     shared.released.store(true, Ordering::SeqCst);
+}
+
+/// Esc went down while an [`EscapeWatch`] was there.
+static ESCAPED: AtomicBool = AtomicBool::new(false);
+
+/// Takes Esc from every app while it lives. The Island listens without the keyboard, so Esc
+/// would go to the app the person is in. A hook, because Windows does not give out Ctrl+Esc as
+/// a shortcut, and Ctrl is down during push to talk.
+pub struct EscapeWatch {
+    thread: u32,
+}
+
+impl EscapeWatch {
+    /// `None` if Windows refuses the hook.
+    pub fn start(repaint: impl Fn() + Send + 'static) -> Option<Self> {
+        ESCAPED.store(false, Ordering::SeqCst);
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::Builder::new()
+            .name("wingmode-escape".into())
+            // SAFETY: the hook and the messages belong to this thread.
+            .spawn(move || unsafe {
+                let module = GetModuleHandleW(None).ok().map(|m| m.into());
+                let hook = match SetWindowsHookExW(WH_KEYBOARD_LL, Some(on_key), module, 0) {
+                    Ok(h) => h,
+                    Err(e) => {
+                        tracing::warn!("Esc cannot cancel listening: {e}");
+                        return;
+                    }
+                };
+                let thread = windows::Win32::System::Threading::GetCurrentThreadId();
+                let _ = tx.send(thread);
+                let mut msg = MSG::default();
+                while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
+                    if msg.message == WM_ESCAPED {
+                        repaint();
+                    }
+                }
+                let _ = UnhookWindowsHookEx(hook);
+            })
+            .ok()?;
+        rx.recv().ok().map(|thread| Self { thread })
+    }
+
+    /// Whether Esc was pressed since the last time this was asked.
+    pub fn pressed(&self) -> bool {
+        ESCAPED.swap(false, Ordering::SeqCst)
+    }
+}
+
+impl Drop for EscapeWatch {
+    fn drop(&mut self) {
+        // SAFETY: posts a plain message to a thread of ours.
+        unsafe {
+            let _ = PostThreadMessageW(self.thread, WM_QUIT, WPARAM(0), LPARAM(0));
+        }
+    }
+}
+
+const WM_ESCAPED: u32 = WM_APP + 10;
+
+/// Esc from the person, not one that a flight pressed.
+fn is_their_escape(key: &KBDLLHOOKSTRUCT) -> bool {
+    key.vkCode == u32::from(VK_ESCAPE.0) && key.dwExtraInfo != wingmode_input::INJECTED_TAG
+}
+
+unsafe extern "system" fn on_key(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    // SAFETY: Windows passes a KBDLLHOOKSTRUCT when `code` is HC_ACTION; the hook runs on the
+    // thread that installed it, so the message comes back to its own loop.
+    unsafe {
+        if code == HC_ACTION as i32 && is_their_escape(&*(lparam.0 as *const KBDLLHOOKSTRUCT)) {
+            if matches!(wparam.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN) {
+                ESCAPED.store(true, Ordering::SeqCst);
+                let me = windows::Win32::System::Threading::GetCurrentThreadId();
+                let _ = PostThreadMessageW(me, WM_ESCAPED, WPARAM(0), LPARAM(0));
+            }
+            return LRESULT(1);
+        }
+        CallNextHookEx(None, code, wparam, lparam)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn windows_lets_the_watch_start_again_and_again() {
+        for _ in 0..3 {
+            let watch = EscapeWatch::start(|| {}).expect("the hook was refused");
+            assert!(!watch.pressed());
+        }
+    }
+
+    #[test]
+    fn only_the_persons_escape_is_taken() {
+        let key = |vk: u16, extra| KBDLLHOOKSTRUCT {
+            vkCode: u32::from(vk),
+            dwExtraInfo: extra,
+            ..Default::default()
+        };
+        assert!(is_their_escape(&key(VK_ESCAPE.0, 0)));
+        assert!(!is_their_escape(&key(
+            VK_ESCAPE.0,
+            wingmode_input::INJECTED_TAG
+        )));
+        assert!(!is_their_escape(&key(u16::from(b'A'), 0)));
+    }
 }

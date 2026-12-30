@@ -30,10 +30,11 @@ pub struct Pack {
 pub const PARAKEET: Pack = Pack {
     name: "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8",
     url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2",
-    bytes: 488_251_891,
-    sha256: "a2bc508667e1016024d4a335627c1f3d866a0b9e70a2279fed299b18e756e3d1",
+    bytes: 488_140_948,
+    sha256: "45894326b0394a80b928be7f80dad937e94275acd0ebbd8de356c95f4d539f9d",
     files: &[
         "encoder.int8.onnx",
+        "encoder.int8.weights",
         "decoder.int8.onnx",
         "joiner.int8.onnx",
         "tokens.txt",
@@ -55,6 +56,35 @@ pub const VOICE: Pack = Pack {
         "tts.json",
         "unicode_indexer.bin",
         "voice.bin",
+    ],
+};
+
+/// Kokoro 1.0: English voices that sound like people. Wingmode uses one, George.
+pub const KOKORO: Pack = Pack {
+    name: "kokoro-multi-lang-v1_0",
+    url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-multi-lang-v1_0.tar.bz2",
+    bytes: 349_894_751,
+    sha256: "554078e536e7f426be00f3bda601307dbc26b3baa3607af962abe61fe167c25c",
+    files: &[
+        "model.onnx",
+        "voices.bin",
+        "tokens.txt",
+        "lexicon-gb-en.txt",
+    ],
+};
+
+/// A small English model that listens for "Hey Wingmode" (see `wake`). Not the `-mobile` one: it
+/// crashes on Windows.
+pub const WAKE: Pack = Pack {
+    name: "sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01",
+    url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/kws-models/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01.tar.bz2",
+    bytes: 17_626_723,
+    sha256: "f170013b4716e41b62b9bfd809687c207cef798ef9bc6534d524e17af9b6561a",
+    files: &[
+        "encoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx",
+        "decoder-epoch-12-avg-2-chunk-16-left-64.onnx",
+        "joiner-epoch-12-avg-2-chunk-16-left-64.int8.onnx",
+        "tokens.txt",
     ],
 };
 

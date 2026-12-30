@@ -83,7 +83,7 @@ impl WingmodeApp {
         self.voice_flight = std::mem::take(&mut self.next_from_voice);
         if self.voice_flight && self.settings.speak {
             // Load the voice now: the hold or the result will be said without a wait.
-            self.speech.warm();
+            self.speech.warm(self.voice_pick());
         }
         self.typing = false;
         self.listen_after = None;

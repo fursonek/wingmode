@@ -248,12 +248,13 @@ impl SendInputInjector {
     }
 }
 
-/// Fails once the person has taken the controls, so a long glide or a long text stops early.
+/// Fails once the person has used the mouse or the keyboard or taken the controls, so a long
+/// glide or a long text stops early.
 fn stop_if_taken() -> Result<()> {
-    match hooks::taken() {
-        Some(_) => Err(Error::Input("you took the controls".into())),
-        None => Ok(()),
+    if hooks::interrupted() {
+        return Err(Error::Input("you used the mouse or keyboard".into()));
     }
+    Ok(())
 }
 
 fn button_flags(b: MouseButton) -> (MOUSE_EVENT_FLAGS, MOUSE_EVENT_FLAGS) {

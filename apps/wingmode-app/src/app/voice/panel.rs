@@ -9,8 +9,9 @@ use wingmode_voice::model;
 
 use super::{BARS, Install, push_level};
 use crate::app::WingmodeApp;
-use crate::app::settings::Tab;
+use crate::app::settings::{Tab, switch_row};
 use crate::app::window::Window;
+use crate::speak::Pick;
 use crate::style::*;
 use crate::widgets::*;
 
@@ -69,67 +70,114 @@ impl WingmodeApp {
         }
     }
 
+    /// "Hey Wingmode" in Settings. Switching it on downloads its model the first time.
+    pub(in crate::app) fn wake_row(&mut self, ui: &mut egui::Ui) {
+        if switch_row(
+            ui,
+            "Hands-free: say “Hey Wingmode”",
+            "The microphone stays on and is only checked for these words, on this computer. A 17 MB download the first time",
+            &mut self.settings.wake_word,
+        ) {
+            self.voice.wake_error = None;
+            self.voice.wake_retry = 0.0;
+            if self.settings.wake_word
+                && !self.demo
+                && self.voice.wake_install.is_none()
+                && model::pack_installed(&model::WAKE).is_none()
+            {
+                self.voice.wake_install = Some(install(ui.ctx(), model::WAKE));
+            }
+            self.save_settings();
+        }
+        if let Some(i) = &self.voice.wake_install {
+            ui.add_space(8.0);
+            download_row(ui, i);
+        }
+        if let Some(e) = &self.voice.wake_error {
+            ui.add_space(6.0);
+            note(ui, e, true);
+        }
+    }
+
     /// Lets go of the speech engine, so the next recording loads it afresh.
     pub(super) fn forget_engine(&mut self) {
         self.voice.engine = Arc::default();
         self.voice.loading = false;
     }
 
-    /// The natural voice in Settings: download it, pick one of its ten voices, hear it.
+    pub(in crate::app) fn voice_pick(&self) -> Pick {
+        match self.settings.voice.as_str() {
+            GEORGE => Pick::George,
+            _ => Pick::Supertonic(self.settings.voice_speaker),
+        }
+    }
+
+    /// The natural voice in Settings: pick one, download it, hear it.
     pub(in crate::app) fn natural_voice_row(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         if let Some(i) = &self.voice.speech_install {
             download_row(ui, i);
             return;
         }
-        if model::pack_installed(&model::VOICE).is_none() {
-            ui.horizontal(|ui| {
-                note(
-                    ui,
-                    "Not downloaded · 129 MB · English, Polish and 29 more",
-                    false,
-                );
+        let george = self.voice_pick() == Pick::George;
+        ui.horizontal(|ui| {
+            for (name, id, on) in [
+                ("George · British", GEORGE, george),
+                ("Supertonic", "supertonic", !george),
+            ] {
+                let style = if on {
+                    ButtonStyle::Primary
+                } else {
+                    ButtonStyle::Secondary
+                };
+                if small_button(ui, name, style).clicked() && !on {
+                    self.speech.stop();
+                    self.voice.speech_error = None;
+                    self.settings.voice = id.into();
+                    self.save_settings();
+                }
+            }
+        });
+        ui.add_space(8.0);
+        let (pack, about) = if george {
+            (model::KOKORO, "Not downloaded · 334 MB · English only")
+        } else {
+            (
+                model::VOICE,
+                "Not downloaded · 129 MB · English, Polish and 29 more",
+            )
+        };
+        ui.horizontal(|ui| {
+            if model::pack_installed(&pack).is_none() {
+                note(ui, about, false);
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if small_button(ui, "Download", ButtonStyle::Primary).clicked() {
                         self.voice.speech_error = None;
-                        self.voice.speech_install = Some(install(&ctx, model::VOICE));
+                        self.voice.speech_install = Some(install(&ctx, pack));
                     }
                 });
-            });
-        } else {
-            ui.horizontal(|ui| {
-                let n = self.settings.voice_speaker.clamp(0, SPEAKERS - 1);
-                let back = small_button(ui, "‹", ButtonStyle::Secondary);
-                name_it(&back, egui::Role::Button, "Voice before");
-                if back.clicked() {
-                    self.settings.voice_speaker = (n + SPEAKERS - 1) % SPEAKERS;
-                    self.save_settings();
-                    self.preview_voice();
-                }
-                note(ui, &format!("Voice {} of {SPEAKERS}", n + 1), false);
-                let next = small_button(ui, "›", ButtonStyle::Secondary);
-                name_it(&next, egui::Role::Button, "Next voice");
-                if next.clicked() {
-                    self.settings.voice_speaker = (n + 1) % SPEAKERS;
-                    self.save_settings();
-                    self.preview_voice();
-                }
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.add_space(-BUTTON_PAD);
-                    let playing = self.speech.speaking();
-                    let label = if playing { "Stop" } else { "Listen" };
-                    if small_button(ui, label, ButtonStyle::Ghost).clicked() {
-                        if playing {
-                            self.speech.stop();
-                        } else {
-                            self.preview_voice();
-                        }
-                    }
-                });
-            });
-            if self.speech.speaking() {
-                ctx.request_repaint_after(Duration::from_millis(100));
+                return;
             }
+            if george {
+                note(ui, "Ready · other languages use Supertonic", false);
+            } else {
+                self.speaker_row(ui);
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.add_space(-BUTTON_PAD);
+                let playing = self.speech.speaking();
+                let label = if playing { "Stop" } else { "Listen" };
+                if small_button(ui, label, ButtonStyle::Ghost).clicked() {
+                    if playing {
+                        self.speech.stop();
+                    } else {
+                        self.preview_voice();
+                    }
+                }
+            });
+        });
+        if self.speech.speaking() {
+            ctx.request_repaint_after(Duration::from_millis(100));
         }
         if let Some(e) = &self.voice.speech_error {
             ui.add_space(6.0);
@@ -137,11 +185,32 @@ impl WingmodeApp {
         }
     }
 
+    /// One of Supertonic's ten speakers.
+    fn speaker_row(&mut self, ui: &mut egui::Ui) {
+        let n = self.settings.voice_speaker.clamp(0, SPEAKERS - 1);
+        let back = small_button(ui, "‹", ButtonStyle::Secondary);
+        name_it(&back, egui::Role::Button, "Voice before");
+        note(ui, &format!("Voice {} of {SPEAKERS}", n + 1), false);
+        let next = small_button(ui, "›", ButtonStyle::Secondary);
+        name_it(&next, egui::Role::Button, "Next voice");
+        let step = match (back.clicked(), next.clicked()) {
+            (true, _) => SPEAKERS - 1,
+            (_, true) => 1,
+            _ => return,
+        };
+        self.settings.voice_speaker = (n + step) % SPEAKERS;
+        self.save_settings();
+        self.preview_voice();
+    }
+
     fn preview_voice(&mut self) {
-        self.speech.say(
-            "Done. Your shopping list is on the desktop. Gotowe, lista jest na pulpicie.",
-            self.settings.voice_speaker,
-        );
+        let pick = self.voice_pick();
+        let text = if pick == Pick::George {
+            "Done. Your shopping list is on the desktop. Shall I send it to Marta at 3:45 PM?"
+        } else {
+            "Done. Your shopping list is on the desktop. Gotowe, lista jest na pulpicie."
+        };
+        self.speech.say(text, pick);
     }
 
     /// `--demo voice`, `voice-get`, `voice-download`.
@@ -172,7 +241,9 @@ impl WingmodeApp {
     }
 }
 
-/// Voices built into the natural voice model.
+/// George, as `settings.json` names him.
+const GEORGE: &str = "george";
+/// Voices built into Supertonic.
 const SPEAKERS: i32 = 10;
 
 /// How far a download is, with a way to stop it.

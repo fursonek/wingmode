@@ -1,15 +1,17 @@
-//! Text to speech with Supertone's Supertonic 3 through sherpa-onnx: one model for 31
-//! languages, read straight from the text (no phonemizer), faster than real time on a CPU.
+//! Text to speech through sherpa-onnx, faster than real time on a CPU. Supertone's Supertonic 3
+//! is one model for 31 languages, read straight from the text (no phonemizer). Kokoro sounds
+//! more like a person, in English only, and needs to be told how each word sounds.
 
 use std::collections::HashMap;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
 use sherpa_onnx::{
-    GenerationConfig, OfflineTts, OfflineTtsConfig, OfflineTtsModelConfig,
-    OfflineTtsSupertonicModelConfig,
+    GenerationConfig, OfflineTts, OfflineTtsConfig, OfflineTtsKokoroModelConfig,
+    OfflineTtsModelConfig, OfflineTtsSupertonicModelConfig,
 };
 
+use crate::english::English;
 use crate::{Result, err};
 
 /// Sound to play, and how long it took to make.
@@ -47,10 +49,16 @@ impl Default for Style {
     }
 }
 
-/// A loaded voice. Loading takes about a second; keep it around.
+/// A loaded voice. Loading takes a second or two; keep it around.
 pub struct Voice {
     tts: OfflineTts,
+    /// Kokoro's words. `None` for Supertonic.
+    english: Option<English>,
 }
+
+/// George among Kokoro's voices, and his pace.
+const GEORGE: i32 = 26;
+const GEORGE_SPEED: f32 = 0.95;
 
 impl Voice {
     /// Load the model from its folder (see [`crate::model::VOICE`]).
@@ -73,20 +81,41 @@ impl Voice {
             },
             ..Default::default()
         };
-        let tts = OfflineTts::create(&config).ok_or_else(|| {
-            err(format!(
-                "The voice in {} could not be loaded.",
-                dir.display()
-            ))
-        })?;
-        Ok(Self { tts })
+        Ok(Self {
+            tts: create(&config, dir)?,
+            english: None,
+        })
+    }
+
+    /// Load George from Kokoro's folder (see [`crate::model::KOKORO`]).
+    pub fn george(dir: &Path) -> Result<Self> {
+        let file = |f: &str| Some(dir.join(f).to_string_lossy().into_owned());
+        let config = OfflineTtsConfig {
+            model: OfflineTtsModelConfig {
+                kokoro: OfflineTtsKokoroModelConfig {
+                    model: file("model.onnx"),
+                    voices: file("voices.bin"),
+                    tokens: file("tokens.txt"),
+                    lexicon: file("lexicon-gb-en.txt"),
+                    ..Default::default()
+                },
+                num_threads: crate::stt::threads(),
+                provider: Some("cpu".into()),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        Ok(Self {
+            english: Some(English::load(&dir.join("lexicon-gb-en.txt"))?),
+            tts: create(&config, dir)?,
+        })
     }
 
     pub fn speakers(&self) -> i32 {
         self.tts.num_speakers()
     }
 
-    /// Say `text` in `lang` (`"en"`, `"pl"`, …).
+    /// Say `text` in `lang` (`"en"`, `"pl"`, …). George has one language and one style.
     pub fn say(&self, text: &str, lang: &str, style: Style) -> Speech {
         let t0 = Instant::now();
         let text = text.trim();
@@ -95,12 +124,22 @@ impl Voice {
         }
         let mut extra = HashMap::new();
         extra.insert("lang".to_string(), serde_json::json!(lang));
-        let config = GenerationConfig {
-            sid: style.speaker,
-            num_steps: style.steps,
-            speed: style.speed,
-            extra: Some(extra),
-            ..Default::default()
+        let config = if let Some(e) = &self.english {
+            let sounds = e.sounds(text).chars().map(|c| c as i32).collect();
+            GenerationConfig {
+                sid: GEORGE,
+                speed: GEORGE_SPEED,
+                phoneme_codepoints: Some(vec![sounds]),
+                ..Default::default()
+            }
+        } else {
+            GenerationConfig {
+                sid: style.speaker,
+                num_steps: style.steps,
+                speed: style.speed,
+                extra: Some(extra),
+                ..Default::default()
+            }
         };
         let Some(audio) =
             self.tts
@@ -114,6 +153,15 @@ impl Voice {
             took: t0.elapsed(),
         }
     }
+}
+
+fn create(config: &OfflineTtsConfig, dir: &Path) -> Result<OfflineTts> {
+    OfflineTts::create(config).ok_or_else(|| {
+        err(format!(
+            "The voice in {} could not be loaded.",
+            dir.display()
+        ))
+    })
 }
 
 /// Sentences, so the first can play while the next is being made.

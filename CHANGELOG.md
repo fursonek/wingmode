@@ -3,6 +3,25 @@
 Wingmode follows [semantic versioning](https://semver.org). Until 1.0 a minor version may change
 settings or the command line; the notes say when it does.
 
+## Unreleased
+
+**Models**
+- Claude plan: fly on a Claude subscription through the Claude Code signed in on this computer,
+  without an API key. On the command line it is `claude-code`.
+
+**Safety**
+- Touching the mouse or keyboard pauses a flight. It goes on only after your own yes.
+
+**Voice**
+- Parakeet downloads again: its archive was replaced on the server.
+- George, a British voice that sounds more like a person (Kokoro, English only, 334 MB). Pick him
+  in Settings, Voice.
+- Hands-free: say "Hey Wingmode" and your task, without a key. Off until you switch it on in
+  Settings, Voice. What you said shows for two seconds before it starts, so Esc can cancel it.
+  It also cuts off an answer being read out.
+- Esc cancels listening from any app, also while you hold Ctrl+Space. Before, it went to the app
+  you were in.
+
 ## 0.2.0
 
 **Models**

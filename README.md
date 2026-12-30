@@ -60,8 +60,9 @@ your own click or key press. These rules are code, not a request to the model:
   appeared. A model, a web page, a voice from a video or another program cannot make one.
 - **The card says what the yes does.** The line on top is Wingmode's own and names the exact click
   or keys, whatever the model wrote in the question.
-- **<kbd>Esc</kbd> twice takes the controls back**, anywhere, at any moment. Moving the mouse does
-  not disturb it.
+- **<kbd>Esc</kbd> twice takes the controls back**, anywhere, at any moment.
+- **Touching the mouse or keyboard pauses it.** It lets go and asks whether to go on. Only your
+  own click or key press says yes, and it looks at the screen again before it does anything.
 - **Some things stay closed.** Password managers and everything on your own list are never read or
   touched, and are blacked out before a screenshot leaves the PC. You can also keep a task inside
   one app.
@@ -104,6 +105,7 @@ date, open an issue.</sub>
 | Service | Models offered | Price per million tokens, in and out |
 |---|---|---|
 | Claude | Haiku 5.5, Sonnet 5.6, Opus 5.6 | from $0.10 and $0.50 |
+| Claude plan | The newest Haiku, Sonnet and Opus | nothing extra: it counts against your plan |
 | OpenAI | GPT-6 Luna, GPT-6.1 Terra, GPT-6.2 Sol | from $0.10 and $0.50 |
 | Gemini | 3.5 Flash-Lite, 3.8 Flash, 4 Hydrogen | from $0.30 and $2.50 |
 | OpenRouter | Any model that can see pictures | the service's own |
@@ -111,6 +113,16 @@ date, open an issue.</sub>
 
 You can type the id of any other model too. The Island shows what each task has cost, and you can
 set an amount at which it stops. On Claude Haiku 5.5 a step costs a few hundredths of a cent.
+
+### Your Claude subscription
+
+Pick **Claude plan** on the Model page, or run `wingmode config set provider claude-code`. No API
+key is needed. You need [Claude Code](https://claude.com/claude-code) from its Windows installer,
+signed in to your plan: `claude auth login`.
+
+Wingmode starts that `claude` with no tools, writes the question to it and reads the answer. It
+never sees your sign-in, and it refuses to go on if Claude Code would use an API key. Steps count
+against the limits of your plan. The cost limit of a flight does not apply, the step limit does.
 
 ### A model on your own computer
 
@@ -146,8 +158,9 @@ refuses every model that is not on your computer or your network.
 `wingmode doctor --privacy` prints this for your own setup, with every address and every file.
 
 Voice is a separate download of 466 MB, made when you ask for it: NVIDIA's Parakeet TDT 0.6B v3
-(CC BY 4.0), which understands 25 languages. Speaking the answers uses Supertonic 3 by Supertone
-(OpenRAIL-M, 129 MB) or a voice that Windows has.
+(CC BY 4.0), which understands 25 languages. Speaking the answers uses George from Kokoro
+(Apache 2.0, English, 334 MB), Supertonic 3 by Supertone (OpenRAIL-M, 129 MB) or a voice that
+Windows has. "Hey Wingmode" is heard by a 17 MB model from k2-fsa (Apache 2.0).
 
 ## Speed
 

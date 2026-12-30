@@ -86,7 +86,8 @@ on your list. Their controls are not read and they are painted over in screensho
 stand behind the window in front.
 
 **Esc twice** takes the controls back at any moment, and Wingmode lets go of whatever it was
-holding down.
+holding down. Any other touch of the mouse or keyboard pauses the flight: a card asks whether to go
+on, and a yes plans again from a fresh look.
 
 ## The code
 
@@ -98,7 +99,7 @@ crates/
   wingmode-agent         the flight loop (pilot/), requests without a model (reflex),
                          waiting for the screen (settle), the log and the trace
   wingmode-safety        the rules, the gate, the permit, your own limits
-  wingmode-models        Claude, OpenAI, Gemini, OpenRouter, local servers; prompt; parser
+  wingmode-models        Claude by key or plan, OpenAI, Gemini, OpenRouter, local servers; prompt; parser
   wingmode-capture       the screen (DXGI, with GDI where that is not available)
   wingmode-a11y          the controls (UI Automation)
   wingmode-input         mouse, keys, clipboard, starting apps, noticing your own presses

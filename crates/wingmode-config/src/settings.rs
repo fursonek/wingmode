@@ -60,8 +60,12 @@ pub struct Settings {
     pub voice_send: bool,
     /// Wingmode says its questions and results out loud, on this computer.
     pub speak: bool,
-    /// Which of the natural voice's speakers (0-9).
+    /// Whose voice that is: `supertonic` or `george`.
+    pub voice: String,
+    /// Which of Supertonic's speakers (0-9).
     pub voice_speaker: i32,
+    /// Listens for "Hey Wingmode" all the time, on this computer.
+    pub wake_word: bool,
     /// After a spoken task, the microphone stays open a few seconds for a follow-up.
     pub follow_up: bool,
 }
@@ -95,7 +99,9 @@ impl Default for Settings {
             onboarded: false,
             voice_send: true,
             speak: true,
+            voice: "supertonic".into(),
             voice_speaker: 6,
+            wake_word: false,
             follow_up: true,
         }
     }

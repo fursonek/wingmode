@@ -87,6 +87,9 @@ impl Operator for Nobody<'_> {
     fn stop_requested(&mut self) -> bool {
         false
     }
+    fn touched(&mut self) -> bool {
+        false
+    }
     fn event(&mut self, ev: FlightEvent<'_>) {
         if let FlightEvent::Skipped { why, .. } = ev {
             self.0.set(Some(why.into()));

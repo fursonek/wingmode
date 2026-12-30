@@ -282,6 +282,10 @@ impl<'a> Op<'a> {
     }
 
     pub fn start_call(&mut self) {
+        // Between calls the PC is the person's: they may well be typing to this very program.
+        if let Some(h) = &self.p.handover {
+            h.forget_touch();
+        }
         if let Some(g) = &mut self.p.guest {
             g.calls += 1;
             g.last = Instant::now();
@@ -456,6 +460,10 @@ impl Operator for Op<'_> {
 
     fn stop_requested(&mut self) -> bool {
         self.stopped || self.job.cancelled().load(Ordering::SeqCst) || self.p.taken()
+    }
+
+    fn touched(&mut self) -> bool {
+        self.p.handover.as_ref().is_some_and(|h| h.touched())
     }
 
     fn event(&mut self, ev: FlightEvent<'_>) {

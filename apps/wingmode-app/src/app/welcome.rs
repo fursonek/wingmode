@@ -155,8 +155,8 @@ fn welcome_charge(ui: &mut Ui) {
         ),
         (
             "Mouse",
-            "Look around freely",
-            "Moving the mouse does not stop a flight.",
+            "Touch the mouse or keyboard to pause",
+            "Wingmode lets go, and goes on only when you say so.",
         ),
     ] {
         ui.horizontal_top(|ui| {

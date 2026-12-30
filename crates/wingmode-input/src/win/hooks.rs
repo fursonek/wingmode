@@ -3,8 +3,8 @@
 //! While a [`Handover`] is alive, a dedicated thread runs `WH_MOUSE_LL` and `WH_KEYBOARD_LL`
 //! hooks. Events Wingmode injected carry [`crate::INJECTED_TAG`] and are ignored. The person
 //! takes the controls back by pressing Esc twice within [`PANIC_WINDOW`]: the panic button.
-//! Moving the mouse, clicking or typing does not stop a flight (the person may glance around
-//! or nudge the pointer), but every physical press is still noted for approvals.
+//! Moving the mouse, clicking, scrolling or typing pauses a flight: that is a touch, and the
+//! flight goes on only after the person said so. Every physical press is noted for approvals.
 //!
 //! Low-level hooks are process-global, so only one `Handover` can be active at a time.
 
@@ -20,8 +20,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, DispatchMessageW, GetMessageW, HC_ACTION, KBDLLHOOKSTRUCT, LLKHF_INJECTED,
     LLMHF_INJECTED, LLMHF_LOWER_IL_INJECTED, MSG, MSLLHOOKSTRUCT, PostThreadMessageW,
     SetWindowsHookExW, TranslateMessage, UnhookWindowsHookEx, WH_KEYBOARD_LL, WH_MOUSE_LL,
-    WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_QUIT, WM_RBUTTONDOWN, WM_SYSKEYDOWN,
-    WM_SYSKEYUP, WM_XBUTTONDOWN,
+    WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_MOUSEHWHEEL, WM_MOUSEMOVE,
+    WM_MOUSEWHEEL, WM_QUIT, WM_RBUTTONDOWN, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_XBUTTONDOWN,
 };
 use wingmode_core::{Error, Result};
 
@@ -30,6 +30,13 @@ use crate::INJECTED_TAG;
 /// Two physical Esc presses this close together take the controls.
 pub const PANIC_WINDOW: Duration = Duration::from_millis(800);
 const VK_ESCAPE: u32 = 0x1B;
+/// The pointer has to move this far, in pixels within [`MOVE_WINDOW`], to be a touch: a mouse
+/// on a shaking desk reports a pixel now and then.
+const MOVE_MIN: u32 = 12;
+const MOVE_WINDOW: Duration = Duration::from_millis(500);
+/// After the person started a flight or answered a card, their hand is still on its way from
+/// the mouse or the keys. Esc twice works in this time too.
+const HANDS_OFF: Duration = Duration::from_secs(1);
 
 /// What the person did to take the controls.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -61,6 +68,13 @@ static ESC_DOWN: AtomicBool = AtomicBool::new(false);
 static EPOCH: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
 /// The newest physical button or key press packed as `(us << 1) | key_bit` (0 for none).
 static LAST_PRESS: AtomicU64 = AtomicU64::new(0);
+/// The person used the mouse or the keyboard.
+static TOUCHED: AtomicBool = AtomicBool::new(false);
+/// Until when that does not count (µs from `EPOCH`).
+static HANDS_OFF_UNTIL_US: AtomicU64 = AtomicU64::new(0);
+/// How far the pointer came since `MOVING_SINCE_US`.
+static MOVED: AtomicU32 = AtomicU32::new(0);
+static MOVING_SINCE_US: AtomicU64 = AtomicU64::new(0);
 /// The message and flags of the event that took the controls, for diagnostics.
 static CAUSE: AtomicU64 = AtomicU64::new(0);
 
@@ -99,6 +113,34 @@ fn take(kind: Takeover) {
     }
 }
 
+fn touch() {
+    if now_us() >= HANDS_OFF_UNTIL_US.load(Ordering::SeqCst) {
+        TOUCHED.store(true, Ordering::SeqCst);
+    }
+}
+
+/// Adds a movement of `by` pixels at `now`. True once it is far enough to be meant.
+fn moved(now: u64, by: u32) -> bool {
+    if now.saturating_sub(MOVING_SINCE_US.load(Ordering::SeqCst)) > MOVE_WINDOW.as_micros() as u64 {
+        MOVING_SINCE_US.store(now, Ordering::SeqCst);
+        MOVED.store(0, Ordering::SeqCst);
+    }
+    MOVED.fetch_add(by, Ordering::SeqCst).saturating_add(by) >= MOVE_MIN
+}
+
+/// Forgets a touch, and ignores the next ones for `quiet`.
+fn untouch(quiet: Duration) {
+    HANDS_OFF_UNTIL_US.store(now_us() + quiet.as_micros() as u64, Ordering::SeqCst);
+    MOVED.store(0, Ordering::SeqCst);
+    TOUCHED.store(false, Ordering::SeqCst);
+}
+
+/// Whether the person used the mouse or the keyboard, or took the controls, so that whatever
+/// Wingmode is in the middle of has to end now.
+pub(crate) fn interrupted() -> bool {
+    TOUCHED.load(Ordering::SeqCst) || taken().is_some()
+}
+
 fn note_press(key: bool) {
     let packed = (now_us() << 1) | u64::from(key);
     LAST_PRESS.store(packed, Ordering::SeqCst);
@@ -134,14 +176,28 @@ unsafe extern "system" fn mouse_proc(code: i32, wparam: WPARAM, lparam: LPARAM) 
     if code == HC_ACTION as i32 {
         // SAFETY: for WH_MOUSE_LL with HC_ACTION, lparam points at an MSLLHOOKSTRUCT.
         let info = unsafe { &*(lparam.0 as *const MSLLHOOKSTRUCT) };
-        if !is_injected_mouse(info.flags, info.dwExtraInfo)
-            && matches!(
-                wparam.0 as u32,
-                WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN
-            )
-        {
-            // Not a takeover, but a physical press: it can approve a hold.
-            note_press(false);
+        if !is_injected_mouse(info.flags, info.dwExtraInfo) {
+            match wparam.0 as u32 {
+                WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN => {
+                    // A physical press can also approve a hold.
+                    note_press(false);
+                    touch();
+                }
+                WM_MOUSEWHEEL | WM_MOUSEHWHEEL => touch(),
+                WM_MOUSEMOVE => {
+                    // The hook runs before the pointer moves, so it is still where it was.
+                    let by = super::cursor_pos().map_or(0, |p| {
+                        info.pt
+                            .x
+                            .abs_diff(p.x)
+                            .saturating_add(info.pt.y.abs_diff(p.y))
+                    });
+                    if moved(now_us(), by) {
+                        touch();
+                    }
+                }
+                _ => {}
+            }
         }
     }
     // SAFETY: passes the event on unchanged, as every hook must.
@@ -166,6 +222,7 @@ unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARA
             } else if down {
                 if physical {
                     note_press(true);
+                    touch();
                 }
                 if info.vkCode == VK_ESCAPE && !ESC_DOWN.swap(true, Ordering::SeqCst) {
                     let t = now_us();
@@ -198,7 +255,7 @@ impl Handover {
         LAST_ESC_US.store(0, Ordering::SeqCst);
         ESC_DOWN.store(false, Ordering::SeqCst);
         LAST_PRESS.store(0, Ordering::SeqCst);
-        let _ = now_us();
+        untouch(HANDS_OFF);
         let (tx, rx) = mpsc::channel::<std::result::Result<u32, String>>();
         let thread = std::thread::Builder::new()
             .name("wingmode-handover".into())
@@ -255,8 +312,19 @@ impl Handover {
         taken()
     }
 
-    /// Forgets a takeover, e.g. after the person approved a hold with the mouse.
+    /// Whether the person used the mouse or the keyboard since the last [`reset`](Self::reset).
+    pub fn touched(&self) -> bool {
+        TOUCHED.load(Ordering::SeqCst)
+    }
+
+    /// Forgets a touch from a time when Wingmode was not doing anything.
+    pub fn forget_touch(&self) {
+        untouch(Duration::ZERO);
+    }
+
+    /// Forgets a takeover and a touch, e.g. after the person approved a hold with the mouse.
     pub fn reset(&self) {
+        untouch(HANDS_OFF);
         TAKEN.store(0, Ordering::SeqCst);
         LAST_ESC_US.store(0, Ordering::SeqCst);
         ESC_DOWN.store(false, Ordering::SeqCst);
@@ -273,6 +341,7 @@ impl Drop for Handover {
             let _ = t.join();
         }
         TAKEN.store(0, Ordering::SeqCst);
+        TOUCHED.store(false, Ordering::SeqCst);
         ACTIVE.store(false, Ordering::SeqCst);
     }
 }
@@ -296,6 +365,26 @@ mod tests {
         assert!(is_injected_key(LLKHF_LOWER_IL_INJECTED, 0));
     }
 
+    /// One test, because the state is shared by the whole process.
+    #[test]
+    fn a_touch_is_meant_and_waits_for_the_hands_to_leave() {
+        let window = MOVE_WINDOW.as_micros() as u64;
+        // A pixel now and then is the desk.
+        assert!((1..20).all(|i| !moved(i * window * 2, 1)));
+        let t = window * 100;
+        assert!(!moved(t, MOVE_MIN / 2));
+        assert!(moved(t + 1000, MOVE_MIN / 2));
+
+        untouch(Duration::from_secs(60));
+        touch();
+        assert!(!interrupted(), "the hand is still leaving");
+        untouch(Duration::ZERO);
+        touch();
+        assert!(interrupted());
+        untouch(Duration::ZERO);
+        assert!(!interrupted());
+    }
+
     #[test]
     #[ignore = "moves the real pointer; do not touch the mouse while it runs"]
     fn injected_input_is_not_a_takeover() {
@@ -308,6 +397,7 @@ mod tests {
         inj.pointer_move(p, Motion::Glide { ms: 120 }).unwrap();
         std::thread::sleep(Duration::from_millis(100));
         assert_eq!(h.taken(), None);
+        assert!(!h.touched());
         drop(h);
         assert!(Handover::start().is_ok());
     }

@@ -286,6 +286,10 @@ impl WingmodeApp {
             );
             ui.add_space(8.0);
             self.hearing_row(ui);
+            if self.hears() {
+                between(ui);
+                self.wake_row(ui);
+            }
             between(ui);
             if switch_row(
                 ui,
@@ -329,7 +333,7 @@ impl WingmodeApp {
         });
         note(
             ui,
-            "Parakeet TDT 0.6B v3 is by NVIDIA (CC BY 4.0), Supertonic 3 by Supertone (OpenRAIL-M).",
+            "Parakeet TDT 0.6B v3 is by NVIDIA (CC BY 4.0), Supertonic 3 by Supertone (OpenRAIL-M), George by Kokoro (Apache 2.0), the wake word model by k2-fsa (Apache 2.0).",
             false,
         );
     }
