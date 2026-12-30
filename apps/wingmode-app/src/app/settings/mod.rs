@@ -111,7 +111,7 @@ fn setting_row(ui: &mut Ui, title: &str, hint: &str, control: impl FnOnce(&mut U
 }
 
 /// A row with a switch. True when the person flips it.
-fn switch_row(ui: &mut Ui, title: &str, hint: &str, on: &mut bool) -> bool {
+pub(super) fn switch_row(ui: &mut Ui, title: &str, hint: &str, on: &mut bool) -> bool {
     let mut flipped = false;
     setting_row(ui, title, hint, |ui| {
         flipped = switch(ui, title, on).changed()

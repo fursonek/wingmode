@@ -367,7 +367,9 @@ impl App for WingmodeApp {
             self.talk_up(ctx, Some(held));
         }
         self.converse(ctx);
+        self.follow_wake_word(ctx);
         self.watch_escape(ctx);
+        tray::wakes(self.voice.awaits_wake_word());
         self.tell_keys_taken();
         if std::mem::take(&mut self.start_now) {
             self.start(ctx);

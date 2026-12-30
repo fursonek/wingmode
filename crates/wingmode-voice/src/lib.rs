@@ -10,6 +10,8 @@
 #[cfg(feature = "engine")]
 pub mod capture;
 pub mod endpoint;
+#[cfg(feature = "engine")]
+mod english;
 pub mod model;
 #[cfg(feature = "engine")]
 pub mod play;
@@ -19,6 +21,8 @@ mod resample;
 pub mod stt;
 #[cfg(feature = "engine")]
 pub mod tts;
+#[cfg(feature = "engine")]
+pub mod wake;
 
 #[cfg(feature = "engine")]
 pub use capture::{Recorder, Recording};

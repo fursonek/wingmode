@@ -183,14 +183,16 @@ fn input() -> Check {
 }
 
 fn voice() -> Check {
-    use wingmode_voice::model::{PARAKEET, VOICE, pack_installed};
+    use wingmode_voice::model::{KOKORO, PARAKEET, VOICE, pack_installed};
     const NAME: &str = "Voice";
     let (hears, speaks) = (
         pack_installed(&PARAKEET).is_some(),
-        pack_installed(&VOICE).is_some(),
+        pack_installed(&VOICE)
+            .or_else(|| pack_installed(&KOKORO))
+            .is_some(),
     );
     match (hears, speaks) {
-        (true, true) => Check::good(NAME, "hears you and answers with the natural voice"),
+        (true, true) => Check::good(NAME, "hears you and answers with a natural voice"),
         (true, false) => Check::good(NAME, "hears you and answers with a Windows voice"),
         (false, _) => Check::note(NAME, "speech to text is not installed; typing works"),
     }

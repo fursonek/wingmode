@@ -167,6 +167,7 @@ fn listen(p: &mut Pen, said: &str, tentative: usize, label: ListenLabel) {
         ListenLabel::Listening => ("Listening until you stop talking", WHITE, 0.55),
         ListenLabel::Release => ("Let go to send", WHITE, 0.55),
         ListenLabel::Writing => ("Got it", VOLT, 0.95),
+        ListenLabel::Starting => ("Starting in a moment", VOLT, 0.95),
         ListenLabel::Planning => ("Planning", WHITE, 0.55),
     };
     p.cv.text(&f, text, x, mid(&f, y), c, a);

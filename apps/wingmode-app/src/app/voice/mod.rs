@@ -4,6 +4,9 @@
 //! talking, holding it is push to talk. When `voice_send` is on the words fly straight away;
 //! otherwise they wait in the typing field. While a flight runs, saying "stop" stops it. At a
 //! hold, voice can only say no: approving always takes a physical press.
+//!
+//! With `wake_word` on, "Hey Wingmode" does what a tap does. Anyone in the room or in a video can
+//! say it, so what follows waits a moment on screen before it flies.
 
 mod panel;
 
@@ -15,6 +18,7 @@ use std::time::Duration;
 
 use wingmode_overlay::Tone;
 use wingmode_voice::endpoint::State;
+use wingmode_voice::wake::{self, Wake};
 use wingmode_voice::{Parakeet, Recorder, Transcript, model};
 
 use super::WingmodeApp;
@@ -39,6 +43,10 @@ const PARTIAL_EVERY: f64 = 0.6;
 /// Past this much audio the running transcript stops (each re-read grows with it).
 const PARTIAL_MAX: Duration = Duration::from_secs(25);
 const NOTHING_HEARD: &str = "Nothing heard. Try again, a little closer";
+/// A task that came by the wake word can be read and cancelled for this long.
+const WOKEN_WAIT: f64 = 2.0;
+/// The wake word could not listen (no microphone): try again after this long.
+const WAKE_RETRY: f64 = 10.0;
 /// The follow-up stays open this long for someone to start talking.
 pub(super) const FOLLOW_SECS: f64 = 7.0;
 
@@ -70,10 +78,19 @@ pub(super) struct Voice {
     /// Fly the words as soon as they are written down (the person stopped talking).
     send_after: bool,
     install: Option<Install>,
-    /// The natural voice (Supertonic 3) being downloaded.
+    /// The natural voice being downloaded.
     speech_install: Option<Install>,
     speech_error: Option<String>,
     error: Option<String>,
+    /// Listens for "Hey Wingmode".
+    wake: Option<Wake>,
+    wake_install: Option<Install>,
+    wake_error: Option<String>,
+    wake_retry: f64,
+    /// The microphone was opened by the wake word, not by a press.
+    woken: bool,
+    /// The task flies at this time unless it is cancelled.
+    start_at: Option<f64>,
     pub purpose: Purpose,
     /// The talk press (key or mark) is down since this time: push to talk once it is long.
     press: Option<f64>,
@@ -97,9 +114,16 @@ impl Voice {
     pub fn level(&self) -> f32 {
         self.levels.back().copied().unwrap_or(0.65).clamp(0.15, 1.0)
     }
-    /// The microphone is open, or the words are being written down.
+    pub fn awaits_wake_word(&self) -> bool {
+        self.wake.is_some()
+    }
+    /// The words wait a moment before they fly.
+    pub fn starting(&self) -> bool {
+        self.start_at.is_some()
+    }
+    /// The microphone is open, the words are being written down, or they are about to fly.
     pub fn busy(&self) -> bool {
-        self.listening() || self.transcribing()
+        self.listening() || self.transcribing() || self.starting()
     }
     /// The talk key (or the mark) is being held: push to talk.
     pub fn held(&self, now: f64) -> bool {
@@ -160,6 +184,7 @@ impl WingmodeApp {
         if self.voice.transcribing() {
             return;
         }
+        self.by_hand();
         if self.voice.demo_listening {
             self.voice.demo_listening = false;
             return;
@@ -184,6 +209,56 @@ impl WingmodeApp {
         }
     }
 
+    /// The person talks by a press: nothing the wake word began goes on.
+    fn by_hand(&mut self) {
+        self.voice.woken = false;
+        if self.voice.starting() {
+            self.cancel_listening();
+        }
+    }
+
+    /// Listens for "Hey Wingmode" while nothing else uses the microphone or the speakers.
+    pub(super) fn follow_wake_word(&mut self, ctx: &egui::Context) {
+        let now = ctx.input(|i| i.time);
+        let dir = (self.settings.wake_word
+            && !self.quiet
+            && !self.demo
+            && !self.voice.busy()
+            && !self.speech.speaking()
+            && self.listen_after.is_none()
+            && self.hold.is_none()
+            && now >= self.voice.wake_retry
+            && self.hears())
+        .then(|| model::pack_installed(&model::WAKE))
+        .flatten();
+        let Some(dir) = dir else {
+            self.voice.wake = None;
+            return;
+        };
+        let wake = self.voice.wake.get_or_insert_with(|| {
+            let ctx = ctx.clone();
+            Wake::start(&dir, move || ctx.request_repaint())
+        });
+        match wake.heard() {
+            None => {}
+            Some(Ok(rec)) => {
+                self.voice.wake = None;
+                self.voice.wake_error = None;
+                self.voice.woken = true;
+                wake::chime();
+                let purpose = self.talk_purpose();
+                self.listen_with(ctx, purpose, Some(rec));
+            }
+            Some(Err(e)) => {
+                tracing::warn!("wake word: {e}");
+                self.voice.wake = None;
+                self.voice.wake_error = Some(e.to_string());
+                self.voice.wake_retry = now + WAKE_RETRY;
+                ctx.request_repaint_after(Duration::from_secs_f64(WAKE_RETRY));
+            }
+        }
+    }
+
     /// The talk press went down (Ctrl+Space or the mark).
     pub(super) fn talk_down(&mut self, ctx: &egui::Context) {
         let now = ctx.input(|i| i.time);
@@ -191,6 +266,7 @@ impl WingmodeApp {
         if self.voice.transcribing() {
             return;
         }
+        self.by_hand();
         if self.voice.listening() {
             if self.voice.purpose == Purpose::Follow && !self.voice.heard() {
                 // The follow-up was open: this is a new task, and maybe push to talk.
@@ -223,6 +299,16 @@ impl WingmodeApp {
     /// Opens the microphone. False if there is no speech model yet (the typing field opens
     /// instead) or the microphone failed (Settings say why).
     pub(super) fn begin_listening(&mut self, ctx: &egui::Context, purpose: Purpose) -> bool {
+        self.listen_with(ctx, purpose, None)
+    }
+
+    /// The same, going on with a recording that already runs.
+    fn listen_with(
+        &mut self,
+        ctx: &egui::Context,
+        purpose: Purpose,
+        rec: Option<Recorder>,
+    ) -> bool {
         let now = ctx.input(|i| i.time);
         let Some(dir) = model::installed() else {
             if purpose == Purpose::Task {
@@ -250,7 +336,7 @@ impl WingmodeApp {
                 let _ = engine.set(Parakeet::load(&dir).map_err(|e| e.to_string()));
             });
         }
-        match Recorder::start() {
+        match rec.map_or_else(Recorder::start, Ok) {
             Ok(rec) => {
                 self.speech.stop();
                 self.voice.rec = Some(rec);
@@ -273,8 +359,12 @@ impl WingmodeApp {
         }
     }
 
-    /// Throw the recording away (Esc), and the words if they are being written down.
+    /// Throw the recording away (Esc), and the words if they have not flown yet.
     pub(super) fn cancel_listening(&mut self) {
+        if self.voice.start_at.take().is_some() {
+            self.task.clear();
+            self.typed.clear();
+        }
         self.voice.rec = None;
         self.voice.work = None;
         self.voice.press = None;
@@ -384,7 +474,7 @@ impl WingmodeApp {
                 && self.voice.listening()
                 && !t.text.is_empty()
             {
-                self.voice.partial = t.text;
+                self.voice.partial = wake::without_phrase(&t.text).into();
             }
         }
 
@@ -397,7 +487,7 @@ impl WingmodeApp {
             self.voice.work = None;
             let purpose = self.voice.purpose;
             match result {
-                Ok(t) if t.text.is_empty() => {
+                Ok(t) if wake::without_phrase(&t.text).is_empty() => {
                     if purpose == Purpose::Task {
                         self.notify(Tone::Amber, NOTHING_HEARD, now + 4.0);
                     }
@@ -408,13 +498,24 @@ impl WingmodeApp {
                         t.audio.as_secs_f64(),
                         t.took.as_millis()
                     );
-                    self.voice.partial = t.text.clone();
-                    self.heard_words(ctx, purpose, t.text);
+                    let words = wake::without_phrase(&t.text).to_string();
+                    self.voice.partial = words.clone();
+                    self.heard_words(ctx, purpose, words);
                 }
                 Err(e) => {
                     self.voice.error = Some(e);
                     self.open_page(Tab::Voice, now);
                 }
+            }
+        }
+
+        if let Some(at) = self.voice.start_at {
+            if now >= at {
+                self.voice.start_at = None;
+                self.next_from_voice = true;
+                self.start(ctx);
+            } else {
+                ctx.request_repaint_after(Duration::from_secs_f64(at - now));
             }
         }
 
@@ -441,11 +542,27 @@ impl WingmodeApp {
         if let Some(result) = installed {
             self.voice.speech_install = None;
             match result {
-                Ok(_) => self.speech.warm(),
+                Ok(_) => self.speech.warm(self.voice_pick()),
                 Err(e) => self.voice.speech_error = Some(e),
             }
         }
-        if self.voice.install.is_some() || self.voice.speech_install.is_some() {
+        let installed = self
+            .voice
+            .wake_install
+            .as_ref()
+            .and_then(|i| i.result.lock().ok().and_then(|mut g| g.take()));
+        if let Some(result) = installed {
+            self.voice.wake_install = None;
+            if let Err(e) = result {
+                self.voice.wake_error = Some(e);
+                self.settings.wake_word = false;
+                self.save_settings();
+            }
+        }
+        if self.voice.install.is_some()
+            || self.voice.speech_install.is_some()
+            || self.voice.wake_install.is_some()
+        {
             ctx.request_repaint_after(Duration::from_millis(100));
         }
     }
@@ -480,7 +597,10 @@ impl WingmodeApp {
                 };
                 self.typed = self.task.clone();
                 self.recall = None;
-                if send {
+                if send && self.voice.woken {
+                    self.voice.start_at = Some(now + WOKEN_WAIT);
+                    ctx.request_repaint();
+                } else if send {
                     self.next_from_voice = true;
                     self.start(ctx);
                 } else {

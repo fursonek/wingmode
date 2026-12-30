@@ -158,8 +158,9 @@ refuses every model that is not on your computer or your network.
 `wingmode doctor --privacy` prints this for your own setup, with every address and every file.
 
 Voice is a separate download of 466 MB, made when you ask for it: NVIDIA's Parakeet TDT 0.6B v3
-(CC BY 4.0), which understands 25 languages. Speaking the answers uses Supertonic 3 by Supertone
-(OpenRAIL-M, 129 MB) or a voice that Windows has.
+(CC BY 4.0), which understands 25 languages. Speaking the answers uses George from Kokoro
+(Apache 2.0, English, 334 MB), Supertonic 3 by Supertone (OpenRAIL-M, 129 MB) or a voice that
+Windows has. "Hey Wingmode" is heard by a 17 MB model from k2-fsa (Apache 2.0).
 
 ## Speed
 

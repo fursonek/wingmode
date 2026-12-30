@@ -14,6 +14,10 @@ settings or the command line; the notes say when it does.
 
 **Voice**
 - Parakeet downloads again: its archive was replaced on the server.
+- George, a British voice that sounds more like a person (Kokoro, English only, 334 MB). Pick him
+  in Settings, Voice.
+- Hands-free: say "Hey Wingmode" and your task, without a key. Off until you switch it on in
+  Settings, Voice. What you said shows for two seconds before it starts, so Esc can cancel it.
 - Esc cancels listening from any app, also while you hold Ctrl+Space. Before, it went to the app
   you were in.
 

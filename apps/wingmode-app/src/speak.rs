@@ -1,16 +1,18 @@
 //! Wingmode's voice: questions and results said out loud, on this computer.
 //!
-//! With the natural voice downloaded (Supertonic 3, English and Polish in one model) the text is
-//! made into speech a sentence at a time: the first sentence plays while the next is made.
+//! With a natural voice downloaded (Supertonic 3, English and Polish in one model, or George,
+//! English only) the text is made into speech a sentence at a time: the first sentence plays
+//! while the next is made. What George cannot read, Supertonic does.
 //! Without it, the Windows speech voices (SAPI) read it, and only when one is installed for the
 //! text's language: an English voice reading Polish helps nobody.
 
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use wingmode_voice::model::{self, VOICE};
+use wingmode_voice::model::{self, KOKORO, VOICE};
 use wingmode_voice::play::Player;
 use wingmode_voice::tts::{self, Style, Voice};
 
@@ -23,10 +25,18 @@ use windows::Win32::System::Com::{
 };
 use windows::core::{HSTRING, PCWSTR};
 
+/// The voice the person picked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pick {
+    /// One of its speakers (0-9).
+    Supertonic(i32),
+    George,
+}
+
 enum Cmd {
-    Say(String, i32),
+    Say(String, Pick),
     /// Load the natural voice now, so the first sentence comes quickly.
-    Warm,
+    Warm(Pick),
     Stop,
 }
 
@@ -94,8 +104,8 @@ impl Speech {
         }
     }
 
-    /// Say `text` with the natural voice's `speaker` (0-9), cutting off whatever was being said.
-    pub fn say(&self, text: &str, speaker: i32) {
+    /// Say `text` with the voice in `pick`, cutting off whatever was being said.
+    pub fn say(&self, text: &str, pick: Pick) {
         let text = text.trim();
         if text.is_empty() {
             return;
@@ -103,14 +113,14 @@ impl Speech {
         if let Some(tx) = &self.tx {
             self.speaking.store(true, Ordering::SeqCst);
             self.word.store(0, Ordering::SeqCst);
-            let _ = tx.send(Cmd::Say(text.to_string(), speaker));
+            let _ = tx.send(Cmd::Say(text.to_string(), pick));
         }
     }
 
     /// Load the natural voice in the background (when something will be said soon).
-    pub fn warm(&self) {
+    pub fn warm(&self, pick: Pick) {
         if let Some(tx) = &self.tx {
-            let _ = tx.send(Cmd::Warm);
+            let _ = tx.send(Cmd::Warm(pick));
         }
     }
 
@@ -287,37 +297,48 @@ impl Sapi {
     }
 }
 
-/// The natural voice, loaded on first use. `None` when it is not downloaded (or broke).
-fn natural(slot: &mut Option<Voice>, failed: &mut bool) -> bool {
-    if slot.is_some() {
-        return true;
-    }
-    if *failed {
-        return false;
-    }
-    let Some(dir) = model::pack_installed(&VOICE) else {
-        return false;
-    };
-    let t0 = Instant::now();
-    match Voice::load(&dir) {
-        Ok(v) => {
-            tracing::info!("speech: natural voice loaded in {:?}", t0.elapsed());
-            *slot = Some(v);
-            true
+/// A natural voice, loaded on first use.
+#[derive(Default)]
+struct Natural {
+    voice: Option<Voice>,
+    failed: bool,
+}
+
+impl Natural {
+    /// `None` when it is not downloaded (or broke).
+    fn get(
+        &mut self,
+        pack: &model::Pack,
+        load: fn(&Path) -> wingmode_voice::Result<Voice>,
+    ) -> Option<&Voice> {
+        if self.voice.is_none() && !self.failed {
+            let dir = model::pack_installed(pack)?;
+            let t0 = Instant::now();
+            match load(&dir) {
+                Ok(v) => {
+                    tracing::info!("speech: {} loaded in {:?}", pack.name, t0.elapsed());
+                    self.voice = Some(v);
+                }
+                Err(e) => {
+                    tracing::warn!("speech: {e}");
+                    self.failed = true;
+                }
+            }
         }
-        Err(e) => {
-            tracing::warn!("speech: {e}");
-            *failed = true;
-            false
-        }
+        self.voice.as_ref()
     }
+}
+
+/// Text George can read: English, in Latin letters.
+fn george_reads(text: &str) -> bool {
+    language(text) == "409" && text.chars().all(|c| !c.is_alphabetic() || c < '\u{250}')
 }
 
 /// Says `text` a sentence at a time. Returns a command that arrived meanwhile and cut it off.
 fn say_natural(
     voice: &Voice,
     text: &str,
-    speaker: i32,
+    pick: Pick,
     rx: &Receiver<Cmd>,
     shared: &Shared,
 ) -> Option<Cmd> {
@@ -330,6 +351,10 @@ fn say_natural(
         }
     };
     let lang = if language(text) == "415" { "pl" } else { "en" };
+    let speaker = match pick {
+        Pick::Supertonic(n) => n,
+        Pick::George => Style::default().speaker,
+    };
     let style = Style {
         speaker: speaker.clamp(0, (voice.speakers() - 1).max(0)),
         ..Style::default()
@@ -353,7 +378,7 @@ fn say_natural(
     let mut base = 0usize;
     for sentence in tts::sentences(text) {
         match rx.try_recv() {
-            Ok(Cmd::Warm) | Err(TryRecvError::Empty) => {}
+            Ok(Cmd::Warm(_)) | Err(TryRecvError::Empty) => {}
             Ok(Cmd::Stop) | Err(TryRecvError::Disconnected) => return end(None),
             Ok(cmd) => return end(Some(cmd)),
         }
@@ -379,7 +404,7 @@ fn say_natural(
     let mut idle_since: Option<Instant> = None;
     while player.played() < queued {
         match rx.recv_timeout(Duration::from_millis(30)) {
-            Ok(Cmd::Warm) | Err(RecvTimeoutError::Timeout) => {}
+            Ok(Cmd::Warm(_)) | Err(RecvTimeoutError::Timeout) => {}
             Ok(Cmd::Stop) | Err(RecvTimeoutError::Disconnected) => return end(None),
             Ok(cmd) => return end(Some(cmd)),
         }
@@ -417,8 +442,7 @@ fn run(rx: Receiver<Cmd>, shared: Shared) {
     // SAFETY: this thread owns its COM apartment; everything COM ends with it.
     let com = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok();
     let mut sapi: Option<Sapi> = None;
-    let mut natural_voice: Option<Voice> = None;
-    let mut natural_failed = false;
+    let (mut supertonic, mut george) = (Natural::default(), Natural::default());
     let mut pending: Option<Cmd> = None;
     loop {
         let cmd = match pending.take() {
@@ -426,17 +450,22 @@ fn run(rx: Receiver<Cmd>, shared: Shared) {
             None => rx.recv_timeout(Duration::from_millis(40)),
         };
         match cmd {
-            Ok(Cmd::Warm) => {
-                natural(&mut natural_voice, &mut natural_failed);
+            Ok(Cmd::Warm(Pick::George)) => {
+                george.get(&KOKORO, Voice::george);
             }
-            Ok(Cmd::Say(text, speaker)) => {
+            Ok(Cmd::Warm(Pick::Supertonic(_))) => {
+                supertonic.get(&VOICE, Voice::load);
+            }
+            Ok(Cmd::Say(text, pick)) => {
                 if let Some(s) = &mut sapi {
                     s.stop();
                 }
-                if natural(&mut natural_voice, &mut natural_failed)
-                    && let Some(v) = &natural_voice
-                {
-                    pending = say_natural(v, &text, speaker, &rx, &shared);
+                let voice = (pick == Pick::George && george_reads(&text))
+                    .then(|| george.get(&KOKORO, Voice::george))
+                    .flatten()
+                    .or_else(|| supertonic.get(&VOICE, Voice::load));
+                if let Some(v) = voice {
+                    pending = say_natural(v, &text, pick, &rx, &shared);
                     continue;
                 }
                 if sapi.is_none() && com {
@@ -477,6 +506,13 @@ mod tests {
         assert_eq!(language("Zapisałem listę na pulpicie."), "415");
         assert_eq!(language("Your list is on the Desktop."), "409");
         assert_eq!(language("to jest gotowe"), "415");
+    }
+
+    #[test]
+    fn george_reads_english_only() {
+        assert!(george_reads("Send this to José for $5?"));
+        assert!(!george_reads("Zapisałem listę na pulpicie."));
+        assert!(!george_reads("Файл сохранён."));
     }
 
     #[test]

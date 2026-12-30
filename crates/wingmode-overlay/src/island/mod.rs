@@ -124,6 +124,8 @@ pub enum ListenLabel {
     Release,
     /// The words are being written down.
     Writing,
+    /// The words fly in a moment, unless they are cancelled.
+    Starting,
     /// The model is planning the first step.
     Planning,
 }

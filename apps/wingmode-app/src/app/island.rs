@@ -303,7 +303,7 @@ impl WingmodeApp {
                 let question = h.question.clone();
                 if talk {
                     if self.settings.speak {
-                        self.speech.say(&question, self.settings.voice_speaker);
+                        self.speech.say(&question, self.voice_pick());
                     }
                     self.listen_after = Some(Purpose::Hold);
                 }
@@ -314,8 +314,7 @@ impl WingmodeApp {
                 self.spoken = Some(id);
                 if talk && let Some(r) = self.result_parts() {
                     if self.settings.speak {
-                        self.speech
-                            .say(aloud(&r.message), self.settings.voice_speaker);
+                        self.speech.say(aloud(&r.message), self.voice_pick());
                     }
                     if self.settings.follow_up && r.tone == ResultTone::Ok {
                         self.listen_after = Some(Purpose::Follow);
@@ -522,6 +521,15 @@ impl WingmodeApp {
                 said,
                 label,
                 level: if listening { self.voice.level() } else { 0.0 },
+            };
+        }
+
+        if self.voice.starting() {
+            return IslandView::Listen {
+                said: self.task.clone(),
+                tentative: 0,
+                label: ListenLabel::Starting,
+                level: 0.0,
             };
         }
 
