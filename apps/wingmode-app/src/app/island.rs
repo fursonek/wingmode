@@ -168,21 +168,7 @@ impl WingmodeApp {
                         self.start(ctx);
                     }
                 }
-                AeroEvent::Escape => {
-                    if self.hold.is_some() {
-                        self.answer(HoldAnswer::Cancel);
-                    } else if self.voice.listening() {
-                        self.cancel_listening();
-                    } else if self.flying() {
-                        self.stop_flight();
-                    } else if self.speech.speaking() {
-                        self.speech.stop();
-                    } else if self.showing_result() {
-                        self.dismiss_result();
-                    } else if self.typing_mode() {
-                        self.close_typing();
-                    }
-                }
+                AeroEvent::Escape => self.escape(),
                 AeroEvent::HistoryUp => self.recall_task(true),
                 AeroEvent::HistoryDown => self.recall_task(false),
                 AeroEvent::ToggleMic => {
@@ -198,6 +184,37 @@ impl WingmodeApp {
                 AeroEvent::HoverState(h) => self.hovered = h,
                 AeroEvent::Click(hit) => self.island_click(ctx, hit, now),
             }
+        }
+    }
+
+    fn escape(&mut self) {
+        if self.hold.is_some() {
+            self.answer(HoldAnswer::Cancel);
+        } else if self.voice.busy() {
+            self.cancel_listening();
+        } else if self.flying() {
+            self.stop_flight();
+        } else if self.speech.speaking() {
+            self.speech.stop();
+        } else if self.showing_result() {
+            self.dismiss_result();
+        } else if self.typing_mode() {
+            self.close_typing();
+        }
+    }
+
+    /// Esc cancels listening from whatever app the person is in. During a flight Esc belongs to
+    /// the flight, and at a hold the Island has the keyboard.
+    pub(super) fn watch_escape(&mut self, ctx: &egui::Context) {
+        if self.escape_watch.as_ref().is_some_and(|w| w.pressed()) {
+            self.escape();
+        }
+        let wanted = self.voice.busy() && !self.flying() && !self.quiet;
+        if !wanted {
+            self.escape_watch = None;
+        } else if self.escape_watch.is_none() {
+            let wake = ctx.clone();
+            self.escape_watch = win::EscapeWatch::start(move || wake.request_repaint());
         }
     }
 

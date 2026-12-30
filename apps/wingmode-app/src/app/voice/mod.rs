@@ -273,9 +273,10 @@ impl WingmodeApp {
         }
     }
 
-    /// Throw the recording away (Esc).
+    /// Throw the recording away (Esc), and the words if they are being written down.
     pub(super) fn cancel_listening(&mut self) {
         self.voice.rec = None;
+        self.voice.work = None;
         self.voice.press = None;
         self.voice.partial_work = None;
         self.voice.demo_listening = false;

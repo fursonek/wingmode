@@ -14,6 +14,8 @@ settings or the command line; the notes say when it does.
 
 **Voice**
 - Parakeet downloads again: its archive was replaced on the server.
+- Esc cancels listening from any app, also while you hold Ctrl+Space. Before, it went to the app
+  you were in.
 
 ## 0.2.0
 

@@ -100,6 +100,8 @@ pub struct WingmodeApp {
     island_keys: bool,
     /// It should take it.
     take_keys: bool,
+    /// Esc is taken from the other apps, while listening.
+    escape_watch: Option<win::EscapeWatch>,
     /// The pointer is over it.
     hovered: bool,
 
@@ -243,6 +245,7 @@ impl WingmodeApp {
             notice: None,
             island_keys: false,
             take_keys: false,
+            escape_watch: None,
             hovered: false,
             window: first_run.then_some(Window::Welcome),
             window_since: 0.0,
@@ -364,6 +367,7 @@ impl App for WingmodeApp {
             self.talk_up(ctx, Some(held));
         }
         self.converse(ctx);
+        self.watch_escape(ctx);
         self.tell_keys_taken();
         if std::mem::take(&mut self.start_now) {
             self.start(ctx);
