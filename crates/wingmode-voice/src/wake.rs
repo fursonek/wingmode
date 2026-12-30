@@ -14,12 +14,21 @@ use sherpa_onnx::{
 use crate::play::Player;
 use crate::{Recorder, Result, err};
 
-/// "Hey Wingmode" in the pieces the model knows, with "mode" as a word and as an ending.
-const PHRASE: &str = "▁HE Y ▁W ING ▁MO DE\n▁HE Y ▁W ING MO DE\n";
-/// The most eager of six settings tried on made voices: it heard the phrase 72 times of 76 (64 in
-/// noise) and had no false alarm in 17 minutes of speech and 48 phrases that sound alike.
-const SCORE: f32 = 3.0;
-const THRESHOLD: f32 = 0.1;
+/// "Hey Wingmode" in the pieces the model knows, each with its boost and its threshold. A "w" said
+/// near a "v" comes out as "having mode" or "having month": those need a surer match, since
+/// people do say "having much".
+///
+/// The first two heard the phrase 72 times of 76 from made voices (64 in noise), with no false
+/// alarm in 17 minutes of speech. The others heard 5 of 7 from a person the first two never heard.
+const PHRASE: &str = "\
+▁HE Y ▁W ING ▁MO DE :3.0 #0.1
+▁HE Y ▁W ING MO DE :3.0 #0.1
+▁HAVING ▁MO DE :1.0 #0.25
+▁HA M ING ▁MO DE :1.0 #0.25
+▁HAVING ▁MO N TH :1.0 #0.25
+▁HA M ING ▁MO N TH :1.0 #0.25
+▁HAVING ▁MUCH :1.0 #0.25
+";
 /// How often the new audio is looked at.
 const EVERY: Duration = Duration::from_millis(80);
 /// The phrase and what was said right behind it, for the recording that follows.
@@ -27,9 +36,34 @@ const KEEP: Duration = Duration::from_millis(1800);
 /// No audio for this long: the microphone was unplugged or Windows took it. Open it again.
 const SILENT: Duration = Duration::from_secs(3);
 
+/// The model misses a quiet voice, and many laptop microphones are quiet: this brings speech to
+/// one loudness.
+struct Gain {
+    /// The loudest lately.
+    peak: f32,
+}
+
+impl Gain {
+    const LOUD: f32 = 0.4;
+    /// At most 100 times louder, so a silent room stays quiet.
+    const FAINT: f32 = Self::LOUD / 100.0;
+    /// How much of `peak` is left after a second.
+    const FADE: f32 = 0.8;
+
+    fn lift(&mut self, rate: u32, samples: &[f32]) -> Vec<f32> {
+        let secs = samples.len() as f32 / rate.max(1) as f32;
+        let now = samples.iter().fold(0.0f32, |m, s| m.max(s.abs()));
+        self.peak = (self.peak * Self::FADE.powf(secs))
+            .max(now)
+            .max(Self::FAINT);
+        samples.iter().map(|s| s * Self::LOUD / self.peak).collect()
+    }
+}
+
 struct Spotter {
     engine: KeywordSpotter,
     stream: OnlineStream,
+    gain: Gain,
 }
 
 impl Spotter {
@@ -47,8 +81,6 @@ impl Spotter {
                 provider: Some("cpu".into()),
                 ..Default::default()
             },
-            keywords_score: SCORE,
-            keywords_threshold: THRESHOLD,
             keywords_buf: Some(PHRASE.into()),
             ..Default::default()
         })
@@ -59,12 +91,17 @@ impl Spotter {
             ))
         })?;
         let stream = engine.create_stream();
-        Ok(Self { engine, stream })
+        Ok(Self {
+            engine,
+            stream,
+            gain: Gain { peak: 0.0 },
+        })
     }
 
     /// Whether the phrase ended in this piece of audio.
-    fn hears(&self, rate: u32, samples: &[f32]) -> bool {
-        self.stream.accept_waveform(rate as i32, samples);
+    fn hears(&mut self, rate: u32, samples: &[f32]) -> bool {
+        let samples = self.gain.lift(rate, samples);
+        self.stream.accept_waveform(rate as i32, &samples);
         while self.engine.is_ready(&self.stream) {
             self.engine.decode(&self.stream);
             if self
@@ -118,7 +155,7 @@ impl Drop for Wake {
 
 /// `None` if it was stopped first.
 fn listen(dir: &Path, stop: &AtomicBool) -> Result<Option<Recorder>> {
-    let spotter = Spotter::load(dir)?;
+    let mut spotter = Spotter::load(dir)?;
     let mut rec = Recorder::start()?;
     let mut fed = Duration::ZERO;
     let mut last = Instant::now();
@@ -143,9 +180,11 @@ fn listen(dir: &Path, stop: &AtomicBool) -> Result<Option<Recorder>> {
     Ok(None)
 }
 
-/// `text` without the wake phrase it starts with, in the ways Parakeet writes it down.
-pub fn without_phrase(text: &str) -> &str {
+/// `text` without the wake phrase it starts with, in the ways Parakeet writes it down. If the
+/// phrase `woke` this recording, also in the ways that are ordinary words otherwise.
+pub fn without_phrase(text: &str, woke: bool) -> &str {
     let mut at = 0;
+    let mut having = false;
     for word in text.split_inclusive(char::is_whitespace).take(4) {
         at += word.len();
         let word: String = word
@@ -153,12 +192,20 @@ pub fn without_phrase(text: &str) -> &str {
             .filter(|c| c.is_alphanumeric())
             .flat_map(char::to_lowercase)
             .collect();
-        match word.as_str() {
-            "wingmode" | "mode" => {
-                return text[at..].trim_start_matches(|c: char| !c.is_alphanumeric());
+        let ends = match word.as_str() {
+            "wingmode" | "mode" => true,
+            "much" | "mud" | "mod" | "mood" | "month" | "wood" | "more" => having,
+            "having" | "heaving" | "hammering" | "haming" | "hamming" if woke => {
+                having = true;
+                false
             }
-            "" | "hey" | "hay" | "hi" | "a" | "wing" | "wings" | "wind" | "win" | "when" => {}
+            "" | "hey" | "hay" | "hi" | "a" | "wing" | "wings" | "wind" | "win" | "when" => false,
             _ => break,
+        };
+        if ends {
+            let rest = text[at..].trim_start_matches(|c: char| !c.is_alphanumeric());
+            // People say it twice when nothing seems to happen.
+            return without_phrase(rest, woke);
         }
     }
     text
@@ -189,16 +236,56 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_quiet_voice_is_lifted_and_a_silent_room_is_not() {
+        let peak_of = |level: f32| {
+            let mut g = Gain { peak: 0.0 };
+            let out = g.lift(16_000, &[level, -level / 2.0]);
+            assert_eq!(out[1], -out[0] / 2.0);
+            out[0]
+        };
+        for level in [1.0, 0.4, 0.02, 0.005] {
+            assert!((peak_of(level) - 0.4).abs() < 1e-4, "{level}");
+        }
+        assert!(peak_of(0.0002) < 0.03);
+        assert_eq!(peak_of(0.0), 0.0);
+        // A slammed door makes it deaf for some seconds, not for good.
+        let mut g = Gain { peak: 1.0 };
+        for _ in 0..100 {
+            g.lift(16_000, &[0.0; 1_600]);
+        }
+        assert!(g.lift(16_000, &[0.04])[0] > 0.1);
+    }
+
+    #[test]
     fn the_phrase_is_cut_off_and_nothing_else() {
         assert_eq!(
-            without_phrase("Hey Wing Mode, open the calculator."),
+            without_phrase("Hey Wing Mode, open the calculator.", false),
             "open the calculator."
         );
-        assert_eq!(without_phrase("Hey Wingmode. Stop!"), "Stop!");
-        assert_eq!(without_phrase("mode open Notepad"), "open Notepad");
-        assert_eq!(without_phrase("Hey Wingmode."), "");
+        assert_eq!(without_phrase("Hey Wingmode. Stop!", false), "Stop!");
+        assert_eq!(without_phrase("mode open Notepad", false), "open Notepad");
+        assert_eq!(without_phrase("Hey Wingmode.", false), "");
         for whole in ["Turn on dark mode", "Open the wing mode page", "", "żółć"] {
-            assert_eq!(without_phrase(whole), whole);
+            assert_eq!(without_phrase(whole, false), whole);
+            assert_eq!(without_phrase(whole, true), whole);
         }
+        // How Parakeet wrote it for a person whose "w" is near a "v".
+        for heard in [
+            "Having mode. Having mode.",
+            "Having mud, heaving wood, having wood.",
+        ] {
+            assert_eq!(without_phrase(heard, true), "");
+        }
+        assert_eq!(
+            without_phrase("Having much, open Gmail", true),
+            "open Gmail"
+        );
+        for whole in ["Having much fun", "having lunch at one"] {
+            assert_eq!(without_phrase(whole, false), whole);
+        }
+        assert_eq!(
+            without_phrase("having lunch at one", true),
+            "having lunch at one"
+        );
     }
 }

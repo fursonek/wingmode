@@ -474,7 +474,7 @@ impl WingmodeApp {
                 && self.voice.listening()
                 && !t.text.is_empty()
             {
-                self.voice.partial = wake::without_phrase(&t.text).into();
+                self.voice.partial = wake::without_phrase(&t.text, self.voice.woken).into();
             }
         }
 
@@ -487,7 +487,7 @@ impl WingmodeApp {
             self.voice.work = None;
             let purpose = self.voice.purpose;
             match result {
-                Ok(t) if wake::without_phrase(&t.text).is_empty() => {
+                Ok(t) if wake::without_phrase(&t.text, self.voice.woken).is_empty() => {
                     if purpose == Purpose::Task {
                         self.notify(Tone::Amber, NOTHING_HEARD, now + 4.0);
                     }
@@ -498,7 +498,7 @@ impl WingmodeApp {
                         t.audio.as_secs_f64(),
                         t.took.as_millis()
                     );
-                    let words = wake::without_phrase(&t.text).to_string();
+                    let words = wake::without_phrase(&t.text, self.voice.woken).to_string();
                     self.voice.partial = words.clone();
                     self.heard_words(ctx, purpose, words);
                 }
