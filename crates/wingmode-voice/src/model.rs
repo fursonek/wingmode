@@ -30,10 +30,11 @@ pub struct Pack {
 pub const PARAKEET: Pack = Pack {
     name: "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8",
     url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2",
-    bytes: 488_251_891,
-    sha256: "a2bc508667e1016024d4a335627c1f3d866a0b9e70a2279fed299b18e756e3d1",
+    bytes: 488_140_948,
+    sha256: "45894326b0394a80b928be7f80dad937e94275acd0ebbd8de356c95f4d539f9d",
     files: &[
         "encoder.int8.onnx",
+        "encoder.int8.weights",
         "decoder.int8.onnx",
         "joiner.int8.onnx",
         "tokens.txt",

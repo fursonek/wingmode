@@ -12,6 +12,9 @@ settings or the command line; the notes say when it does.
 **Safety**
 - Touching the mouse or keyboard pauses a flight. It goes on only after your own yes.
 
+**Voice**
+- Parakeet downloads again: its archive was replaced on the server.
+
 ## 0.2.0
 
 **Models**
