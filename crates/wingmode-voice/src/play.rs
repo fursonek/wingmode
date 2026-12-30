@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, SampleFormat, SizedSample};
 
-use crate::{Result, err};
+use crate::{Result, echo, err};
 
 struct Shared {
     queue: Mutex<VecDeque<f32>>,
@@ -40,12 +40,13 @@ impl Player {
             played: Arc::new(AtomicU64::new(0)),
         });
         let s = shared.clone();
+        let id = echo::open(rate);
         let stream = match supported.sample_format() {
-            SampleFormat::F32 => build::<f32>(&device, config, s, channels),
-            SampleFormat::I16 => build::<i16>(&device, config, s, channels),
-            SampleFormat::I32 => build::<i32>(&device, config, s, channels),
-            SampleFormat::U16 => build::<u16>(&device, config, s, channels),
-            SampleFormat::F64 => build::<f64>(&device, config, s, channels),
+            SampleFormat::F32 => build::<f32>(&device, config, s, channels, id),
+            SampleFormat::I16 => build::<i16>(&device, config, s, channels, id),
+            SampleFormat::I32 => build::<i32>(&device, config, s, channels, id),
+            SampleFormat::U16 => build::<u16>(&device, config, s, channels, id),
+            SampleFormat::F64 => build::<f64>(&device, config, s, channels, id),
             other => return Err(err(format!("Unsupported speaker format {other}."))),
         }?;
         stream
@@ -114,9 +115,11 @@ fn build<T>(
     config: cpal::StreamConfig,
     shared: Arc<Shared>,
     channels: usize,
+    id: u64,
 ) -> Result<cpal::Stream>
 where
     T: SizedSample + FromSample<f32> + Send + 'static,
+    f32: FromSample<T>,
 {
     device
         .build_output_stream::<T, _, _>(
@@ -135,7 +138,10 @@ where
                     let s = <T as FromSample<f32>>::from_sample_(v);
                     frame.iter_mut().for_each(|o| *o = s);
                 }
+                drop(q);
                 shared.played.fetch_add(real, Ordering::Relaxed);
+                let mono = data.iter().step_by(channels);
+                echo::note(id, mono.map(|s| f32::from_sample_(*s)));
             },
             |e| tracing::warn!("speakers: {e}"),
             None,

@@ -18,6 +18,7 @@ settings or the command line; the notes say when it does.
   in Settings, Voice.
 - Hands-free: say "Hey Wingmode" and your task, without a key. Off until you switch it on in
   Settings, Voice. What you said shows for two seconds before it starts, so Esc can cancel it.
+  It also cuts off an answer being read out.
 - Esc cancels listening from any app, also while you hold Ctrl+Space. Before, it went to the app
   you were in.
 

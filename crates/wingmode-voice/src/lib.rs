@@ -9,6 +9,8 @@
 
 #[cfg(feature = "engine")]
 pub mod capture;
+#[cfg(feature = "engine")]
+mod echo;
 pub mod endpoint;
 #[cfg(feature = "engine")]
 mod english;

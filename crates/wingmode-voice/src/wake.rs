@@ -11,6 +11,7 @@ use sherpa_onnx::{
     OnlineTransducerModelConfig,
 };
 
+use crate::echo::Ear;
 use crate::play::Player;
 use crate::{Recorder, Result, err};
 
@@ -33,6 +34,8 @@ const PHRASE: &str = "\
 const EVERY: Duration = Duration::from_millis(80);
 /// The phrase and what was said right behind it, for the recording that follows.
 const KEEP: Duration = Duration::from_millis(1800);
+/// The same when it was said over an answer: the rest would be the answer.
+const KEEP_OVER_ANSWER: Duration = Duration::from_millis(300);
 /// No audio for this long: the microphone was unplugged or Windows took it. Open it again.
 const SILENT: Duration = Duration::from_secs(3);
 
@@ -157,6 +160,7 @@ impl Drop for Wake {
 fn listen(dir: &Path, stop: &AtomicBool) -> Result<Option<Recorder>> {
     let mut spotter = Spotter::load(dir)?;
     let mut rec = Recorder::start()?;
+    let mut ear = Ear::new(rec.rate());
     let mut fed = Duration::ZERO;
     let mut last = Instant::now();
     let mut looked = Instant::now();
@@ -171,7 +175,11 @@ fn listen(dir: &Path, stop: &AtomicBool) -> Result<Option<Recorder>> {
         if !new.samples.is_empty() && !moved {
             fed = rec.keep_last(KEEP, fed + new.duration());
             last = Instant::now();
-            if spotter.hears(new.rate, &new.samples) {
+            let (rate, samples) = ear.hear(&new.samples);
+            if spotter.hears(rate, &samples) {
+                if ear.busy() {
+                    rec.keep_last(KEEP_OVER_ANSWER, fed);
+                }
                 rec.begin_again();
                 return Ok(Some(rec));
             }
@@ -179,6 +187,9 @@ fn listen(dir: &Path, stop: &AtomicBool) -> Result<Option<Recorder>> {
             last = Instant::now();
             if let Ok(r) = Recorder::start() {
                 rec = r;
+                ear = Ear::new(rec.rate());
+                // The engine ends the whole app if the rate changes within a stream.
+                spotter.stream = spotter.engine.create_stream();
                 fed = Duration::ZERO;
             }
         }

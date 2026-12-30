@@ -165,6 +165,10 @@ impl Recorder {
         self.started = Instant::now();
     }
 
+    pub fn rate(&self) -> u32 {
+        self.rate
+    }
+
     pub fn elapsed(&self) -> Duration {
         self.started.elapsed()
     }
