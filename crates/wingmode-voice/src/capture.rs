@@ -40,6 +40,7 @@ pub struct Recorder {
     endpoint: Arc<Mutex<Endpoint>>,
     rate: u32,
     started: Instant,
+    id: Option<cpal::DeviceId>,
     pub device: String,
 }
 
@@ -49,7 +50,9 @@ impl Recorder {
         let host = cpal::default_host();
         let device = host
             .default_input_device()
+            .map(|d| itself(&host, d))
             .ok_or_else(|| err("No microphone found."))?;
+        let id = device.id().ok();
         let name = device
             .description()
             .map(|d| d.name().to_owned())
@@ -99,8 +102,15 @@ impl Recorder {
             endpoint,
             rate,
             started: Instant::now(),
+            id,
             device: name,
         })
+    }
+
+    /// Whether Windows still has this as its default microphone.
+    pub fn is_default(&self) -> bool {
+        let now = cpal::default_host().default_input_device();
+        now.and_then(|d| d.id().ok()) == self.id
     }
 
     /// Loudness of the latest audio, 0 to 1.
@@ -169,6 +179,14 @@ impl Recorder {
             samples,
         }
     }
+}
+
+/// The device behind "the default device". cpal opens the default one on threads that Windows
+/// lends out, and one of those in the wrong mode ("Cannot change thread mode after it is set")
+/// leaves the app without sound and microphone until it is restarted. This one opens on ours.
+pub(crate) fn itself(host: &cpal::Host, default: cpal::Device) -> cpal::Device {
+    let id = default.id().ok();
+    id.and_then(|id| host.device_by_id(&id)).unwrap_or(default)
 }
 
 fn samples_in(rate: u32, d: Duration) -> usize {

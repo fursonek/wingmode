@@ -159,17 +159,23 @@ fn listen(dir: &Path, stop: &AtomicBool) -> Result<Option<Recorder>> {
     let mut rec = Recorder::start()?;
     let mut fed = Duration::ZERO;
     let mut last = Instant::now();
+    let mut looked = Instant::now();
     while !stop.load(Ordering::Relaxed) {
         std::thread::sleep(EVERY);
+        // A headset was plugged in: listen there.
+        let moved = looked.elapsed() > SILENT && {
+            looked = Instant::now();
+            !rec.is_default()
+        };
         let new = rec.since(fed);
-        if !new.samples.is_empty() {
+        if !new.samples.is_empty() && !moved {
             fed = rec.keep_last(KEEP, fed + new.duration());
             last = Instant::now();
             if spotter.hears(new.rate, &new.samples) {
                 rec.begin_again();
                 return Ok(Some(rec));
             }
-        } else if last.elapsed() > SILENT {
+        } else if moved || last.elapsed() > SILENT {
             last = Instant::now();
             if let Ok(r) = Recorder::start() {
                 rec = r;
@@ -181,8 +187,31 @@ fn listen(dir: &Path, stop: &AtomicBool) -> Result<Option<Recorder>> {
 }
 
 /// `text` without the wake phrase it starts with, in the ways Parakeet writes it down. If the
-/// phrase `woke` this recording, also in the ways that are ordinary words otherwise.
+/// phrase `woke` this recording, also in the ways that are ordinary words otherwise, and behind
+/// the last words of an answer that it cut off.
 pub fn without_phrase(text: &str, woke: bool) -> &str {
+    if let Some(rest) = behind_phrase(text, woke) {
+        return rest;
+    }
+    let is_start = |w: &str| {
+        let w = w.to_lowercase();
+        ["hey", "hay", "having", "heaving", "hamming"].contains(&w.as_str())
+    };
+    let mut at = 0;
+    for word in text.split_inclusive(char::is_whitespace).take(12) {
+        if woke
+            && is_start(word.trim())
+            && let Some(rest) = behind_phrase(&text[at..], woke)
+        {
+            return rest;
+        }
+        at += word.len();
+    }
+    text
+}
+
+/// What follows the phrase, if `text` starts with it.
+fn behind_phrase(text: &str, woke: bool) -> Option<&str> {
     let mut at = 0;
     let mut having = false;
     for word in text.split_inclusive(char::is_whitespace).take(4) {
@@ -205,10 +234,10 @@ pub fn without_phrase(text: &str, woke: bool) -> &str {
         if ends {
             let rest = text[at..].trim_start_matches(|c: char| !c.is_alphanumeric());
             // People say it twice when nothing seems to happen.
-            return without_phrase(rest, woke);
+            return Some(behind_phrase(rest, woke).unwrap_or(rest));
         }
     }
-    text
+    None
 }
 
 /// Two short rising notes: the phrase was heard, go on.
@@ -269,6 +298,9 @@ mod tests {
             assert_eq!(without_phrase(whole, false), whole);
             assert_eq!(without_phrase(whole, true), whole);
         }
+        let cut = "list is on the desktop. Hey Wingmode, open Gmail";
+        assert_eq!(without_phrase(cut, true), "open Gmail");
+        assert_eq!(without_phrase(cut, false), cut);
         // How Parakeet wrote it for a person whose "w" is near a "v".
         for heard in [
             "Having mode. Having mode.",

@@ -24,8 +24,10 @@ pub struct Player {
 
 impl Player {
     pub fn start() -> Result<Self> {
-        let device = cpal::default_host()
+        let host = cpal::default_host();
+        let device = host
             .default_output_device()
+            .map(|d| crate::capture::itself(&host, d))
             .ok_or_else(|| err("No speakers found."))?;
         let supported = device
             .default_output_config()

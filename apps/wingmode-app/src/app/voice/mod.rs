@@ -217,15 +217,14 @@ impl WingmodeApp {
         }
     }
 
-    /// Listens for "Hey Wingmode" while nothing else uses the microphone or the speakers.
+    /// Listens for "Hey Wingmode" while nothing else uses the microphone. An answer being read
+    /// out can be cut off with it.
     pub(super) fn follow_wake_word(&mut self, ctx: &egui::Context) {
         let now = ctx.input(|i| i.time);
         let dir = (self.settings.wake_word
             && !self.quiet
             && !self.demo
             && !self.voice.busy()
-            && !self.speech.speaking()
-            && self.listen_after.is_none()
             && self.hold.is_none()
             && now >= self.voice.wake_retry
             && self.hears())
@@ -233,6 +232,10 @@ impl WingmodeApp {
         .flatten();
         let Some(dir) = dir else {
             self.voice.wake = None;
+            if now < self.voice.wake_retry {
+                let left = self.voice.wake_retry - now;
+                ctx.request_repaint_after(Duration::from_secs_f64(left + 0.05));
+            }
             return;
         };
         let wake = self.voice.wake.get_or_insert_with(|| {
@@ -244,10 +247,7 @@ impl WingmodeApp {
             Some(Ok(rec)) => {
                 self.voice.wake = None;
                 self.voice.wake_error = None;
-                self.voice.woken = true;
-                wake::chime();
-                let purpose = self.talk_purpose();
-                self.listen_with(ctx, purpose, Some(rec));
+                self.woke_up(ctx, Some(rec));
             }
             Some(Err(e)) => {
                 tracing::warn!("wake word: {e}");
@@ -257,6 +257,15 @@ impl WingmodeApp {
                 ctx.request_repaint_after(Duration::from_secs_f64(WAKE_RETRY));
             }
         }
+    }
+
+    fn woke_up(&mut self, ctx: &egui::Context, rec: Option<Recorder>) {
+        self.voice.woken = true;
+        self.listen_after = None;
+        self.speech.stop();
+        wake::chime();
+        let purpose = self.talk_purpose();
+        self.listen_with(ctx, purpose, rec);
     }
 
     /// The talk press went down (Ctrl+Space or the mark).
@@ -486,9 +495,14 @@ impl WingmodeApp {
         if let Some(result) = done {
             self.voice.work = None;
             let purpose = self.voice.purpose;
+            let by_wake =
+                self.voice.woken || (self.settings.wake_word && purpose == Purpose::Follow);
             match result {
-                Ok(t) if wake::without_phrase(&t.text, self.voice.woken).is_empty() => {
-                    if purpose == Purpose::Task {
+                Ok(t) if wake::without_phrase(&t.text, by_wake).is_empty() => {
+                    if by_wake && purpose == Purpose::Follow && !t.text.is_empty() {
+                        // Only "Hey Wingmode", while a follow-up was open anyway: go on.
+                        self.woke_up(ctx, None);
+                    } else if purpose == Purpose::Task {
                         self.notify(Tone::Amber, NOTHING_HEARD, now + 4.0);
                     }
                 }
@@ -498,7 +512,7 @@ impl WingmodeApp {
                         t.audio.as_secs_f64(),
                         t.took.as_millis()
                     );
-                    let words = wake::without_phrase(&t.text, self.voice.woken).to_string();
+                    let words = wake::without_phrase(&t.text, by_wake).to_string();
                     self.voice.partial = words.clone();
                     self.heard_words(ctx, purpose, words);
                 }
