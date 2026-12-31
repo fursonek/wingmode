@@ -48,8 +48,8 @@ pub struct Person {
     overlay: Option<Overlay>,
     handover: Option<Handover>,
     guest: Option<Guest>,
-    /// Anchor and scale of the Island.
-    spot: (i32, i32, f32),
+    /// Anchor, top of the Island, scale, and the monitor's top edge.
+    spot: (i32, i32, f32, i32),
     last_call: Option<Instant>,
     notice_until: Option<Instant>,
 }
@@ -63,6 +63,7 @@ impl Person {
             on.bounds.x + on.bounds.w / 2,
             on.bounds.y + (top * on.scale).round() as i32,
             on.scale,
+            on.bounds.y,
         );
         self.notice_until = None;
         if self.handover.is_none() {
@@ -173,14 +174,16 @@ impl Person {
     }
 
     fn show(&mut self, view: IslandView, passthrough: bool) {
-        let (anchor_x, top_y, scale) = self.spot;
+        let (anchor_x, top_y, scale, monitor_top) = self.spot;
         let state = AeroState {
             view,
             anchor_x,
             top_y,
+            monitor_top,
             scale,
             animate: wingmode_overlay::animations_enabled(),
             passthrough,
+            notch: false,
         };
         if let Some(i) = &self.island
             && self.shown.as_ref() != Some(&state)

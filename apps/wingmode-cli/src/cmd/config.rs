@@ -17,7 +17,7 @@ pub enum ConfigCmd {
     /// Change one setting, e.g. `wingmode config set provider gemini`.
     Set {
         /// provider, model, local-url, effort, model-wait, local-only, max-steps, sees, reflex,
-        /// ask-always, budget, traces or animations
+        /// ask-always, budget, traces, animations or island-notch
         name: String,
         value: String,
     },
@@ -113,8 +113,9 @@ fn set(s: &mut Settings, name: &str, value: &str) -> anyhow::Result<()> {
         }
         "traces" => s.traces = on_off(value)?,
         "animations" => s.animations = one_of(value, &["system", "on", "off"])?,
+        "island-notch" => s.island_notch = on_off(value)?,
         _ => bail!(
-            "no setting called `{name}`; there are provider, model, local-url, effort, model-wait, local-only, max-steps, sees, reflex, ask-always, budget, traces and animations"
+            "no setting called `{name}`; there are provider, model, local-url, effort, model-wait, local-only, max-steps, sees, reflex, ask-always, budget, traces, animations and island-notch"
         ),
     }
     Ok(())
@@ -186,6 +187,11 @@ fn show(s: &Settings) {
     );
     println!("{}", ice("APP"));
     row("animations", &s.animations, "system, on or off");
+    row(
+        "island-notch",
+        yes_no(s.island_notch),
+        "tuck the Island into the top until the pointer nears it",
+    );
 }
 
 pub fn run(what: Option<ConfigCmd>) -> anyhow::Result<ExitCode> {
@@ -238,6 +244,8 @@ mod tests {
         set(&mut s, "ask-always", "on").unwrap();
         set(&mut s, "animations", "Off").unwrap();
         assert_eq!(s.animations, "off");
+        set(&mut s, "island-notch", "on").unwrap();
+        assert!(s.island_notch);
         set(&mut s, "model-wait", "300").unwrap();
         assert_eq!(s.model_wait_secs, 300);
         set(&mut s, "model-wait", "Auto").unwrap();

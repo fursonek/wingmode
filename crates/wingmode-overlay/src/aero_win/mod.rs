@@ -28,6 +28,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::w;
 use wingmode_core::{Error, Result};
 
+use crate::island::notch::{self, Tuck};
 use crate::island::typing::{Edit, text_at};
 use crate::island::{
     HitTarget, IslandHit, IslandSnapshot, IslandView, Motion, REST_BREATH, render_island,
@@ -76,8 +77,12 @@ pub struct AeroState {
     pub anchor_x: i32,
     /// Physical screen Y of the island's top edge.
     pub top_y: i32,
+    /// Physical screen Y of the monitor's top edge.
+    pub monitor_top: i32,
     /// DPI scale (`pixels_per_point`).
     pub scale: f32,
+    /// Tuck the Island into a notch at the top until the pointer comes near.
+    pub notch: bool,
     /// False with reduced motion: no springs, no breathing, no sweeps.
     pub animate: bool,
     /// Let every click through (a live flight is driving the mouse).
@@ -262,6 +267,8 @@ struct Inner {
     motion: Motion,
     started: Instant,
     last_render: Instant,
+    tuck: Tuck,
+    last_tuck: Instant,
 }
 
 thread_local! {
@@ -335,11 +342,13 @@ impl Inner {
         let s = st.scale.max(0.5);
         let lx = (pt.x - self.win_x) as f32 / s;
         let ly = (pt.y - self.win_y) as f32 / s;
-        let over = self
+        let over_body = self
             .hits
             .iter()
             .any(|h| h.id == IslandHit::Body && h.contains(lx, ly));
-        let hit = if over { self.hit_at(lx, ly) } else { None };
+        let approaching = st.notch && notch::near(pt.x, pt.y, st.anchor_x, st.monitor_top, s);
+        let over = over_body || approaching;
+        let hit = if over_body { self.hit_at(lx, ly) } else { None };
         let mut changed = hit != self.hovered;
         self.hovered = hit;
         let now = Instant::now();
@@ -390,9 +399,14 @@ impl Inner {
         };
         let began = Instant::now();
         let expanded = self.expanded();
+        let dt = self.last_tuck.elapsed().as_secs_f32().clamp(0.0, 0.05);
+        self.last_tuck = Instant::now();
+        let tuck_to = notch::tuck_target(st.notch, &st.view, self.hover, self.focused);
+        self.tuck.step(tuck_to, dt, st.animate);
         let moving = self
             .motion
-            .tick(self.clock(), &st.view, expanded, st.animate);
+            .tick(self.clock(), &st.view, expanded, st.animate)
+            || !self.tuck.settled(tuck_to);
         let anim = self.motion.anim(&st.view, expanded);
         let snap = IslandSnapshot {
             view: &st.view,
@@ -408,7 +422,10 @@ impl Inner {
         };
         let s = st.scale.max(0.5);
         let x = st.anchor_x - (frame.center_x_l * s).round() as i32;
-        let y = st.top_y - (frame.top_l * s).round() as i32;
+        let from_top = ((st.top_y - st.monitor_top) as f32 / s).max(0.0);
+        let y = st.top_y
+            - (frame.top_l * s).round() as i32
+            - notch::lift(self.tuck.x, from_top, anim.h, s);
         self.win_x = x;
         self.win_y = y;
         self.hits = frame.hits;
@@ -475,7 +492,8 @@ impl Inner {
             return;
         };
         let changed = self.update_hover(post);
-        if self.asleep() && !changed {
+        let tucked = self.state.as_ref().is_some_and(|s| s.notch);
+        if self.asleep() && !changed && !tucked {
             self.due = Some(self.looked_at + ASLEEP);
         } else if !animate && !self.moving && !changed && self.last_render.elapsed() < STILL_PICTURE
         {
@@ -583,6 +601,8 @@ fn run(
                 started: Instant::now(),
                 rested_at: Instant::now(),
                 last_render: Instant::now(),
+                tuck: Tuck::default(),
+                last_tuck: Instant::now(),
             });
         });
         let _ = ready.send(Ok(GetCurrentThreadId()));
@@ -630,6 +650,8 @@ fn hear(hwnd: HWND, rx: &Receiver<Cmd>) {
                 inner.state = None;
                 inner.hovered = None;
                 inner.motion = Motion::default();
+                inner.tuck = Tuck::default();
+                inner.last_tuck = Instant::now();
                 inner.started = Instant::now();
                 inner.rested_at = inner.started;
                 inner.hover_since = None;

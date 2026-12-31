@@ -11,6 +11,7 @@ mod cards;
 mod groups;
 mod mark;
 mod motion;
+pub mod notch;
 mod pieces;
 mod size;
 #[cfg(test)]
