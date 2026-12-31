@@ -589,8 +589,10 @@ impl WingmodeApp {
             view,
             anchor_x: area.x + area.w / 2,
             top_y: area.y + (FROM_TOP * scale).round() as i32,
+            monitor_top: area.y,
             scale,
             animate: !reduced(),
+            notch: self.settings.island_notch,
         };
         if self.shown.as_ref() != Some(&next) {
             self.shown = Some(next.clone());

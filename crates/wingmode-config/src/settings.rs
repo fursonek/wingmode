@@ -53,6 +53,8 @@ pub struct Settings {
     pub shortcut: String,
     /// Whether things slide, fade and breathe: `system` (as Windows says), `on` or `off`.
     pub animations: String,
+    /// Tuck the Island into a notch at the top of the screen until the pointer comes near.
+    pub island_notch: bool,
     /// The three-step welcome has been seen.
     pub onboarded: bool,
 
@@ -92,6 +94,7 @@ impl Default for Settings {
             traces: true,
             shortcut: DEFAULT_SHORTCUT.into(),
             animations: "system".into(),
+            island_notch: false,
             onboarded: false,
             voice_send: true,
             speak: true,
@@ -229,6 +232,7 @@ mod tests {
         assert_eq!(s.provider, "claude");
         assert_eq!(s.model(), None);
         assert_eq!(s.max_steps, 40);
+        assert!(!s.island_notch);
     }
 
     #[test]

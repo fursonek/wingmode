@@ -21,7 +21,7 @@ pub use aero_win::{AeroEvent, AeroState, AeroSurface};
 pub use frame::Overlay;
 pub use island::{
     Caption, Caret, FlySteps, FollowUp, HitTarget, IslandHit, IslandView, ListenLabel, ResultTone,
-    Speaker, StepRow, StepState, Tone, render_island, typing,
+    Speaker, StepRow, StepState, Tone, notch, render_island, typing,
 };
 #[cfg(windows)]
 pub use system::{animations_enabled, app_is_running};

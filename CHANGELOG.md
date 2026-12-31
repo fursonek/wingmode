@@ -3,6 +3,12 @@
 Wingmode follows [semantic versioning](https://semver.org). Until 1.0 a minor version may change
 settings or the command line; the notes say when it does.
 
+## Unreleased
+
+**The Island**
+- Settings can tuck the Island into a notch at the top of the screen. It comes out when the
+  pointer nears it, with the same springs the Island already uses.
+
 ## 0.2.0
 
 **Models**

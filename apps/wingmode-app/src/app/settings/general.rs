@@ -357,6 +357,15 @@ impl WingmodeApp {
             if let Some(e) = &self.page.general.autostart_error {
                 note(ui, e, true);
             }
+            between(ui);
+            if switch_row(
+                ui,
+                "Hide in a notch",
+                "The Island tucks into the top of the screen and comes out when the pointer nears it",
+                &mut self.settings.island_notch,
+            ) {
+                self.save_settings();
+            }
         });
         section_card(ui, |ui| {
             caption(ui, "Animations");
