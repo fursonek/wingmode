@@ -8,7 +8,7 @@
 
 use std::time::Duration;
 
-use wingmode_config::{Secret, Settings};
+use wingmode_config::{Secret, Settings, clean_key};
 use wingmode_core::{
     Error, PlanReply, PlanRequest, Price, Provider, Result, ServiceError, Trouble,
 };
@@ -131,9 +131,12 @@ impl Setup {
         let is_claude = info.is_some_and(|p| p.id == "claude");
         // A key goes only to the service it was stored for, never to an address of one's own.
         let stored = || info.and_then(|p| Secret::from_word(p.id)).and_then(stored);
-        let env_key = get("WINGMODE_API_KEY").filter(|_| !is_claude);
+        let env_key = get("WINGMODE_API_KEY")
+            .filter(|_| !is_claude)
+            .map(|k| clean_key(&k).to_string())
+            .filter(|k| !k.is_empty());
         let (key, key_from) = match env_key {
-            Some(k) => (Some(k.trim().to_string()), KeyFrom::Environment),
+            Some(k) => (Some(k), KeyFrom::Environment),
             None => match stored() {
                 Some(k) => (Some(k), KeyFrom::Stored),
                 None => (None, KeyFrom::Nowhere),
@@ -441,5 +444,19 @@ mod tests {
     fn debug_hides_the_key() {
         let s = setup(&on("openai"), &[]).unwrap();
         assert!(!format!("{s:?}").contains("openai-key"));
+    }
+
+    #[test]
+    fn env_key_strips_bom_and_ignores_bom_only() {
+        let s = setup(
+            &on("gemini"),
+            &[("WINGMODE_API_KEY", "\u{FEFF} AQ.key \r\n")],
+        )
+        .unwrap();
+        assert_eq!(s.key.as_deref(), Some("AQ.key"));
+        assert_eq!(s.key_from, KeyFrom::Environment);
+        let s = setup(&on("gemini"), &[("WINGMODE_API_KEY", "\u{FEFF}  ")]).unwrap();
+        assert_eq!(s.key.as_deref(), Some("gemini-key"));
+        assert_eq!(s.key_from, KeyFrom::Stored);
     }
 }

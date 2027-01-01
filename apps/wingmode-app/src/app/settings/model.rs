@@ -1,7 +1,7 @@
 //! Settings, Model: who plans the flights, with which key, and how long it thinks.
 
 use egui::{Align, Id, Key, Layout, Ui, vec2};
-use wingmode_config::{Settings, mask};
+use wingmode_config::{Settings, clean_key, mask};
 use wingmode_core::{Error, Price, Result};
 use wingmode_models::local::{self, Found};
 use wingmode_models::{AnyProvider, KeyFrom, PROVIDERS, Served, Setup, answering, catalog};
@@ -357,7 +357,7 @@ impl WingmodeApp {
                 None if info.needs_key => format!("Paste your {} key", info.name),
                 None => "Most local servers need none".into(),
             };
-            let typed = !self.key_input.trim().is_empty();
+            let typed = !clean_key(&self.key_input).is_empty();
             let right = match (typed, stored.is_some(), can_test) {
                 (true, ..) => 78.0,
                 (_, true, _) => 148.0,

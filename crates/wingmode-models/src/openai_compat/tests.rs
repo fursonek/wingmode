@@ -426,3 +426,35 @@ async fn a_slow_answer_is_not_a_missing_server() {
     let e = p.plan(&req).await.unwrap_err().to_string();
     assert!(e.starts_with("Test took too long to answer"), "{e}");
 }
+
+#[tokio::test]
+async fn strips_bom_from_api_key() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/chat/completions"))
+        .and(header("authorization", "Bearer test-key"))
+        .respond_with(done())
+        .expect(1)
+        .mount(&server)
+        .await;
+    let p = OpenAiCompat::new(OpenAiCompatConfig {
+        api_key: Some("\u{FEFF} test-key \r\n".into()),
+        ..provider(&server).cfg
+    })
+    .unwrap();
+    assert_eq!(p.plan(&PlanRequest::default()).await.unwrap().text, "done");
+}
+
+#[tokio::test]
+async fn unsendable_key_characters_report_key_trouble() {
+    let server = MockServer::start().await;
+    let p = OpenAiCompat::new(OpenAiCompatConfig {
+        api_key: Some("bad\u{200B}key".into()),
+        ..provider(&server).cfg
+    })
+    .unwrap();
+    let err = p.plan(&PlanRequest::default()).await.unwrap_err();
+    assert_eq!(err.trouble(), Some(Trouble::Key));
+    assert!(!err.is_transient());
+    assert!(err.to_string().contains("API key"), "{err}");
+}
