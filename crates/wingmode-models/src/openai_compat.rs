@@ -182,6 +182,10 @@ pub struct OpenAiCompat {
 impl OpenAiCompat {
     pub fn new(mut cfg: OpenAiCompatConfig) -> Result<Self> {
         cfg.base_url = cfg.base_url.trim().trim_end_matches('/').to_string();
+        cfg.api_key = cfg
+            .api_key
+            .map(|k| wingmode_config::clean_key(&k).to_string())
+            .filter(|k| !k.is_empty());
         let client = reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(12))
             // A streamed reply may run long; what matters is that bytes keep coming. The idle
@@ -324,6 +328,18 @@ impl OpenAiCompat {
     fn network(&self, e: reqwest::Error) -> Error {
         // Without the address: a key can hide in one, and it says nothing to the person.
         let e = e.without_url();
+        if e.is_builder()
+            && self.cfg.api_key.as_deref().is_some_and(|k| {
+                reqwest::header::HeaderValue::from_str(&format!("Bearer {k}")).is_err()
+            })
+        {
+            return ServiceError::new(&self.cfg.name, Trouble::Key, chain(&e))
+                .say(format!(
+                    "The {} API key has characters that cannot be sent in a request. Paste it again in Settings.",
+                    self.cfg.name
+                ))
+                .into();
+        }
         let slow = is_slow(&e);
         if slow && !self.local {
             return ServiceError::slow(&self.cfg.name, chain(&e)).into();

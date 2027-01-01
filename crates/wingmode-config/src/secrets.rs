@@ -13,6 +13,29 @@ pub enum Secret {
     Local,
 }
 
+/// Trims whitespace and leading/trailing invisible format characters (such as a UTF-8 BOM from
+/// piped PowerShell input) off an API key.
+pub fn clean_key(value: &str) -> &str {
+    value.trim_matches(|c: char| c.is_whitespace() || wingmode_core::is_hidden_format_char(c))
+}
+
+/// Cleans and checks an API key before it is stored or sent in an HTTP header.
+pub fn validate_key(value: &str) -> Result<&str> {
+    let value = clean_key(value);
+    if value.is_empty() {
+        return Err(Error::Other("the key is empty".into()));
+    }
+    if value.chars().any(char::is_control) {
+        return Err(Error::Other("the key contains control characters".into()));
+    }
+    if !value.chars().all(|c| c.is_ascii_graphic()) {
+        return Err(Error::Other(
+            "the key contains spaces or non-ASCII characters".into(),
+        ));
+    }
+    Ok(value)
+}
+
 impl Secret {
     pub const ALL: [Secret; 5] = [
         Secret::Claude,
@@ -47,20 +70,16 @@ impl Secret {
         format!("wingmode:{}", self.name())
     }
 
-    /// The stored key, if there is one.
+    /// The stored key, if there is one. Trims any stray whitespace or BOM from earlier saves.
     pub fn get(self) -> Result<Option<String>> {
-        imp::read(&self.target())
+        Ok(imp::read(&self.target())?
+            .map(|k| clean_key(&k).to_string())
+            .filter(|k| !k.is_empty()))
     }
 
     /// Stores the key, replacing any earlier one.
     pub fn set(self, value: &str) -> Result<()> {
-        let value = value.trim();
-        if value.is_empty() {
-            return Err(Error::Other("the key is empty".into()));
-        }
-        if value.chars().any(char::is_control) {
-            return Err(Error::Other("the key contains control characters".into()));
-        }
+        let value = validate_key(value)?;
         imp::write(&self.target(), value)
     }
 
@@ -88,7 +107,7 @@ pub fn read_hidden_line() -> Result<String> {
     std::io::stdin()
         .read_line(&mut line)
         .map_err(|e| Error::Other(format!("reading the key: {e}")))?;
-    Ok(line.trim().to_string())
+    Ok(clean_key(&line).to_string())
 }
 
 #[cfg(windows)]
@@ -234,6 +253,33 @@ mod tests {
         assert_eq!(Secret::from_word("gemini"), Some(Secret::Gemini));
         assert_eq!(Secret::from_word("ollama"), Some(Secret::Local));
         assert_eq!(Secret::from_word("mistral"), None);
+    }
+
+    #[test]
+    fn cleans_bom_and_edge_whitespace() {
+        assert_eq!(
+            clean_key("\u{FEFF}AQ.Ab8RN6testV5sA\r\n"),
+            "AQ.Ab8RN6testV5sA"
+        );
+        assert_eq!(
+            clean_key("  \u{FEFF}\u{200B}sk-ant-123\u{FEFF} \n"),
+            "sk-ant-123"
+        );
+        assert_eq!(clean_key("\u{FEFF}   \r\n"), "");
+    }
+
+    #[test]
+    fn validates_keys() {
+        assert_eq!(
+            validate_key("\u{FEFF}AQ.Ab8RN6-test_V5sA\n").unwrap(),
+            "AQ.Ab8RN6-test_V5sA"
+        );
+        assert!(validate_key(" \u{FEFF} ").is_err());
+        assert!(validate_key("sk-abc\ndef").is_err());
+        assert!(validate_key("sk-abc def").is_err());
+        assert!(validate_key("sk-abc\u{FEFF}def").is_err());
+        assert!(validate_key("sk-abc\u{200B}def").is_err());
+        assert!(validate_key("sk-abc—def").is_err());
     }
 
     #[cfg(windows)]

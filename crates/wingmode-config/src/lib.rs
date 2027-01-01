@@ -7,5 +7,5 @@ pub mod secrets;
 pub mod settings;
 
 pub use mcp::{McpServer, McpServers};
-pub use secrets::{Secret, mask, read_hidden_line};
+pub use secrets::{Secret, clean_key, mask, read_hidden_line, validate_key};
 pub use settings::Settings;

@@ -4,7 +4,7 @@
 use std::sync::Arc;
 use std::time::SystemTime;
 
-use wingmode_config::{Secret, Settings, mask, paths};
+use wingmode_config::{Secret, Settings, clean_key, mask, paths};
 use wingmode_mcp::client::Toolbox;
 use wingmode_models::{KeyFrom, Setup, catalog};
 
@@ -116,7 +116,7 @@ impl WingmodeApp {
     }
 
     pub(super) fn save_key(&mut self, ctx: &egui::Context) {
-        let k = self.key_input.trim().to_string();
+        let k = clean_key(&self.key_input).to_string();
         if k.is_empty() || self.demo {
             return;
         }

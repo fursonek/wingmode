@@ -183,7 +183,10 @@ impl Claude {
         if let Some(key) = &cfg.api_key
             && !env_credential()
         {
-            builder = builder.api_key(key.clone());
+            let key = wingmode_config::clean_key(key);
+            if !key.is_empty() {
+                builder = builder.api_key(key.to_string());
+            }
         }
         let client = builder
             .build()
